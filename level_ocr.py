@@ -57,7 +57,10 @@ def _read_badge(image,ocr):
     x,y,w,h=cv2.boundingRect(points);glyphs=white[y:y+h,x:x+w]
     votes=[];details=[]
     for factor,invert in ((3,True),(4,False),(5,True)):
-        padded=cv2.copyMakeBorder(glyphs,4,4,4,4,cv2.BORDER_CONSTANT,value=0)
+        # Tight crops of narrow repeated digits (e.g. the real 77 badge) lose
+        # confidence in the recognizer. Add context without changing pixels,
+        # voting requirements, or the character-confidence threshold.
+        padded=cv2.copyMakeBorder(glyphs,8,8,8,8,cv2.BORDER_CONSTANT,value=0)
         variant=cv2.resize(255-padded if invert else padded,None,fx=factor,fy=factor,interpolation=cv2.INTER_NEAREST)
         raw,legacy_score=ocr.recognize(variant)
         score=character_confidence(raw,legacy_score)
