@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="冒险岛国服怀旧服地图导航：按世界位置和区域传送连接浏览454张地图，查看全貌、传送点与连通路线。">
+  <title>冒险岛地图导航</title>
+  <link rel="icon" href="assets/maple.png"><link rel="stylesheet" href="atlas.css?v=3">
+  <script src="data/maps.js?v=3" defer></script><script src="data/navigation.js?v=3" defer></script>
+  <script src="data/city-routes.js?v=3" defer></script><script src="navigation-core.js?v=3" defer></script><script src="atlas.js?v=3" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#map-viewport">跳到地图</a>
+  <header class="app-header">
+    <a class="brand" href="index.html"><img src="assets/maple.png" alt="" width="40" height="40"><span>冒险岛地图导航<small>国服怀旧服 · 454 张地图</small></span></a>
+    <div class="search-shell">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+      <label for="search" class="sr-only">搜索地图、编号、怪物或 NPC</label>
+      <input id="search" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" placeholder="搜索地图、编号、怪物或 NPC" autocomplete="off"><kbd>/</kbd>
+      <div id="search-panel" class="search-panel" hidden><p id="search-summary" role="status"></p><div id="search-results" role="listbox"></div></div>
+    </div>
+    <div class="header-actions"><button id="favorites-toggle" class="icon-button" title="查看收藏" aria-label="查看收藏" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4Z"/></svg><span id="favorite-count">0</span></button><a href="README.md" target="_blank" class="help-link">收录说明</a></div>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="地图目录">
+      <div class="sidebar-tabs"><button id="regions-tab" aria-pressed="true">地区</button><button id="maps-tab" aria-pressed="false">地图</button></div>
+      <nav id="region-list" aria-label="选择地区"></nav>
+      <div id="sidebar-maps" hidden><div class="sidebar-section-title" id="map-list-title"></div><div id="map-list"></div></div>
+      <div class="sidebar-footer"><a id="all-worlds" href="#view=world&world=WorldMap">世界总览 <span aria-hidden="true">↗</span></a><span>CMSC / CMSCV002</span><small>资料快照 2026-11-01</small></div>
+    </aside>
+    <main class="map-workspace">
+      <div class="map-toolbar">
+        <div class="view-tabs" role="group" aria-label="地图视图"><button data-view="world" aria-pressed="false">世界位置</button><button data-view="region" aria-pressed="true">区域连线</button><button data-view="full" aria-pressed="false">地图全貌</button></div>
+        <label class="scene-picker"><span class="sr-only">切换地区</span><select id="scene-select"></select></label>
+        <button id="show-route" class="route-toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 5h8a4 4 0 0 1 0 8H9a4 4 0 0 0 0 8h8"/></svg>查路线</button>
+      </div>
+      <div class="canvas-bar"><div><h1 id="canvas-title">正在载入地图…</h1><p id="canvas-subtitle"></p></div><div class="canvas-options"><label id="world-select-label" hidden><span class="sr-only">切换世界地图</span><select id="world-select"></select></label><label id="related-label"><input id="show-related" type="checkbox" checked>关联地图</label><label id="lines-label"><input id="show-lines" type="checkbox" checked>连线</label></div></div>
+      <div id="map-viewport" class="map-viewport" tabindex="0" role="region" aria-label="交互地图。拖动平移，滚轮或双指缩放。点击地图查看，双击地图打开全貌。方向键平移，加减缩放，0显示全图。">
+        <div id="map-world" class="map-world"></div>
+        <div id="canvas-message" class="canvas-message" role="status" hidden></div>
+        <div class="canvas-tools"><button id="zoom-in" aria-label="放大地图">＋</button><output id="zoom-label">100%</output><button id="zoom-out" aria-label="缩小地图">−</button><span></span><button id="fit-all" title="显示当前区域的全部地图">全图</button><button id="locate-selected" title="定位当前选中地图">定位</button></div>
+        <div id="minimap-wrap" class="minimap-wrap"><canvas id="minimap" width="180" height="114" aria-label="区域概览，点击可移动视野"></canvas><span>区域概览</span></div>
+        <div id="map-tooltip" class="map-tooltip" role="tooltip" hidden></div>
+        <div id="point-picker" class="point-picker" hidden><div><strong id="point-picker-title">同一位置的地图</strong><button id="close-point-picker" aria-label="关闭位置列表">×</button></div><div id="point-picker-list"></div></div>
+        <button id="mobile-details" class="mobile-details">查看地图详情</button>
+      </div>
+      <div class="map-bottom"><div id="map-legend"><span class="legend-line"></span>传送连接 <span class="legend-line related"></span>关联布局 <span class="legend-line route"></span>当前路线</div><span class="gesture-hint">拖动平移 · 滚轮缩放 · 双击看全貌</span></div>
+      <div id="region-exits" class="region-exits" hidden></div>
+      <p id="load-error" class="error-box" hidden>导航数据未能加载。请保留完整文件夹，或刷新在线页面后重试。</p>
+    </main>
+    <aside id="inspector" class="inspector" aria-label="地图详情和路线">
+      <div class="inspector-tabs"><button id="detail-tab" aria-pressed="true">地图详情</button><button id="route-tab" aria-pressed="false">连通路线</button></div>
+      <div id="detail-panel">
+        <div class="detail-heading"><p id="map-location"></p><h2 id="map-name"></h2><div class="detail-meta"><span id="map-id"></span><button id="bookmark" aria-label="收藏当前地图" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4Z"/></svg><span>收藏</span></button></div></div>
+        <section id="city-route-section" class="city-route-section" aria-labelledby="city-route-title">
+          <h3 id="city-route-title">从主城前往</h3>
+          <label class="sr-only" for="city-origin">选择出发主城</label><select id="city-origin"></select>
+          <p id="city-route-summary" role="status"></p>
+          <p id="city-origin-note" class="city-origin-note"></p>
+          <ol id="city-route-steps" class="city-route-steps" aria-label="从主城出发的途经地图"></ol>
+          <p id="city-route-gap" class="city-route-gap" hidden></p>
+          <button id="show-city-route" class="show-city-route">在地图上显示路线</button>
+        </section>
+        <button id="detail-preview" class="detail-preview" aria-label="查看当前地图全貌"><img id="detail-image" alt="" hidden><span>查看全貌与传送点 <span aria-hidden="true">↗</span></span></button>
+        <div class="location-actions"><button id="on-world">世界位置</button><button id="on-region">区域位置</button></div>
+        <p id="position-note" class="position-note"></p>
+        <div class="route-actions"><button id="set-start">设为起点</button><button id="set-end">设为终点</button></div>
+        <section class="info-section"><div class="section-heading"><h3>传送到</h3><span id="connection-count"></span></div><div id="connections" class="connections"></div></section>
+        <section class="info-section"><div class="section-heading"><h3>地图怪物</h3><span id="monster-count"></span></div><div id="monsters"></div></section>
+        <section class="info-section"><div class="section-heading"><h3>地图 NPC</h3><span id="npc-count"></span></div><p id="npcs"></p></section>
+        <div class="detail-links"><a id="open-image" target="_blank" rel="noopener">打开图片</a><a id="source-link" target="_blank" rel="noopener noreferrer">来源详情 ↗</a></div>
+      </div>
+      <div id="route-panel" hidden>
+        <h2>查找连通路线</h2><p class="route-intro">选择起点和终点，沿已收录的传送关系查看走法。</p>
+        <form id="route-form"><label for="route-from">起点</label><div class="route-field"><input id="route-from" list="map-options" placeholder="地图名称或编号" autocomplete="off"><button type="button" id="use-current-from" title="使用当前地图作为起点">当前</button></div><button type="button" id="swap-route" class="swap-route" aria-label="交换起点和终点">交换起终点</button><label for="route-to">终点</label><div class="route-field"><input id="route-to" list="map-options" placeholder="地图名称或编号" autocomplete="off"><button type="button" id="use-current-to" title="使用当前地图作为终点">当前</button></div><datalist id="map-options"></datalist><button class="primary route-submit" type="submit">查找路线</button></form>
+        <div class="route-result-heading"><p id="route-summary" role="status">还没有选择路线</p><button id="clear-route" hidden>清除</button></div><ol id="route-steps"></ol><p class="route-note">按资料中的有向传送关系计算最少次数。船只、NPC 传送和任务条件可能未收录；没有连通结果不代表游戏内无法到达。</p>
+      </div>
+    </aside>
+  </div>
+  <div id="selection-status" class="sr-only" aria-live="polite"></div><div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

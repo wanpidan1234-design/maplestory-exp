@@ -1,0 +1,27 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const Core = require('../navigation-core.js');
+const root = path.resolve(__dirname,'..');
+const maps = JSON.parse(fs.readFileSync(path.join(root,'data/maps.json'),'utf8')).maps;
+const nav = JSON.parse(fs.readFileSync(path.join(root,'data/navigation.json'),'utf8'));
+const layouts = JSON.parse(fs.readFileSync(path.join(root,'data/layouts.json'),'utf8'));
+const index = Core.createIndex(maps,nav);
+const checks = [];
+function check(name,fn){fn();checks.push({name,pass:true});}
+check('Every map occurs in exactly one scene',()=>{const ids=nav.scenes.flatMap(s=>s.nodes.map(n=>n.id));assert.equal(ids.length,454);assert.equal(new Set(ids).size,454);assert.deepEqual([...ids].sort((a,b)=>a-b),maps.map(m=>m.id).sort((a,b)=>a-b));});
+check('All 348 source-layout positions are unchanged',()=>{let count=0;for(const layout of layouts){const scene=nav.scenes.find(s=>s.key===layout.key);for(const node of Object.values(layout.data.nodes)){const actual=scene.nodes.find(n=>n.id===node.id);assert.equal(actual.x,node.x);assert.equal(actual.y,node.y);assert.equal(actual.position_kind,'source-layout');count++;}}assert.equal(count,348);});
+check('106 extra positions are explicitly schematic',()=>assert.equal(nav.scenes.flatMap(s=>s.nodes).filter(n=>n.position_kind==='schematic').length,106));
+check('No synthetic portal relationships were added',()=>{const source=new Set(maps.flatMap(m=>m.connections.map(c=>m.id+':'+c.id)));const actual=new Set(nav.arcs.map(a=>a.from+':'+a.to));assert.deepEqual(actual,source);assert.equal(actual.size,754);});
+check('Portal overlay destinations match catalogue connections',()=>{for(const m of maps){const allowed=new Set(m.connections.map(c=>c.id));for(const p of nav.portals[m.id]||[]){assert(allowed.has(p.to));assert(Number.isFinite(p.left)&&Number.isFinite(p.top));}}});
+check('Directed search preserves one-way travel and terminates on cycles',()=>{const m=[0,1,2,3,4].map(id=>({id,name:'map'+id})),n={scenes:[],arcs:[{from:0,to:1},{from:1,to:2},{from:2,to:1},{from:0,to:3},{from:3,to:2}]};const i=Core.createIndex(m,n);assert.deepEqual(Core.shortestPath(i,0,2),['0','1','2']);assert.equal(Core.shortestPath(i,2,0),null);assert.equal(Core.shortestPath(i,0,4),null);assert.deepEqual(Core.shortestPath(i,0,0),['0']);assert.equal(Core.shortestPath(i,99,1),null);});
+check('All returned real routes use only explicit directed arcs',()=>{const arcs=new Set(nav.arcs.map(a=>a.from+':'+a.to));for(const scene of nav.scenes){for(const node of scene.nodes){const route=Core.shortestPath(index,scene.root,node.id);if(route)for(let i=1;i<route.length;i++)assert(arcs.has(route[i-1]+':'+route[i]));}}});
+check('Known Blue Garden route reaches Orbis',()=>{const p=Core.shortestPath(index,200010131,200000000);assert(p&&p.length>1);assert.equal(p[0],'200010131');assert.equal(p.at(-1),'200000000');});
+check('Unavailable intercontinental route remains unknown',()=>assert.equal(Core.shortestPath(index,100000000,200000000),null));
+check('All world positions use source origins without shifting',()=>{for(const [id,p]of Object.entries(nav.world_positions)){const w=nav.worlds.find(w=>w.key===p.world),q=w.points.find(q=>String(q.id)===id);assert.equal(q.x,p.x+w.origin_x);assert.equal(q.y,p.y+w.origin_y);}});
+check('Coincident map positions are retained as distinct selectable IDs',()=>assert.deepEqual(Core.groupPoints([{id:1,x:3,y:4,type:1},{id:2,x:3,y:4,type:1},{id:1,x:3,y:4,type:1}])[0].ids,['1','2']));
+check('Duplicate map names cannot silently select an arbitrary ID',()=>{const duplicate=maps.find(m=>maps.filter(n=>n.name===m.name).length>1);assert.equal(Core.resolveMap(index,duplicate.name),null);assert.equal(Core.resolveMap(index,duplicate.name+' · '+duplicate.id),String(duplicate.id));});
+check('Offline JavaScript payload equals JSON navigation data',()=>{const js=fs.readFileSync(path.join(root,'data/navigation.js'),'utf8').replace(/^window.MAP_NAVIGATION = /,'').trim().replace(/;$/,'');assert.deepEqual(JSON.parse(js),nav);});
+const report={result:'pass',checks,totals:nav.meta,portalMarkers:Object.values(nav.portals).reduce((n,p)=>n+p.length,0)};
+fs.writeFileSync(path.join(__dirname,'navigation-core-check.json'),JSON.stringify(report,null,2));
+console.log(JSON.stringify(report,null,2));

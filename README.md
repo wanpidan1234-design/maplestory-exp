@@ -10,6 +10,8 @@ A Windows **MapleStory EXP / XP tracker** with an **OCR game overlay** for exper
 
 ## 功能
 
+- [冒险岛地图导航](https://maplestory-classic-map-atlas.wanpidan1234.chatgpt.site)：454 张国服怀旧服地图，支持世界位置、区域连线、传送点跳转和从主城前往路线；[离线使用与源码说明](map-atlas/README.md)。
+
 - 独立[三转答题助手 1.0.0](https://github.com/wanpidan1234-design/maplestory-exp/releases/tag/quiz-v1.0.0)：39道社区参考题、屏幕 OCR 与手动查题；[使用说明](docs/third-job-quiz.md)。近似匹配仅作参考，请人工核对原题和选项。
 
 - 可拖动、可调透明度的悬浮球与窄版夜航统计面板。

@@ -1,0 +1,23 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const Core=require('../navigation-core.js'),root=path.resolve(__dirname,'..');
+const maps=JSON.parse(fs.readFileSync(path.join(root,'data/maps.json'),'utf8')).maps;
+const nav=JSON.parse(fs.readFileSync(path.join(root,'data/navigation.json'),'utf8'));
+const cities=JSON.parse(fs.readFileSync(path.join(root,'data/city-routes.json'),'utf8'));
+const index=Core.createIndex(maps,nav),arcs=new Set(nav.arcs.map(a=>a.from+':'+a.to)),checks=[];
+function check(name,run){run();checks.push({name,pass:true});}
+check('Every map has a valid default main city',()=>{assert.equal(Object.keys(cities.defaults).length,454);for(const m of maps){const city=cities.defaults[m.id].city_id;assert(cities.cities.some(c=>c.id===city));assert(index.byId.get(String(city)).is_city);}});
+check('Maple Island uses a town rather than the old wilderness root',()=>assert.equal(cities.defaults[0].city_id,1010000));
+check('Known routes show the exact forward sequence',()=>assert.deepEqual(Core.mainCityRoute(index,cities,200010131).path,['200000000','200010000','200010100','200010130','200010131']));
+check('A main city has zero additional transfers',()=>{const r=Core.mainCityRoute(index,cities,200000000);assert.equal(r.status,'at-city');assert.deepEqual(r.path,['200000000']);});
+check('All displayed paths and partial approaches use existing directed arcs',()=>{for(const m of maps){const r=Core.mainCityRoute(index,cities,m.id);const p=r.path||r.approach;assert.notEqual(r.status,'unknown');if(p.length)assert.equal(p[0],r.origin);for(let i=1;i<p.length;i++)assert(arcs.has(p[i-1]+':'+p[i]));if(r.path)assert.equal(r.path.at(-1),String(m.id));else assert(!r.approach.includes(String(m.id)));}});
+check('El Nath gate gap stays explicitly partial',()=>{const r=Core.mainCityRoute(index,cities,211041400);assert.equal(r.status,'partial');assert.equal(r.path,null);assert.equal(r.reference,'211040200');assert.equal(r.approach.at(-1),'211040200');assert(!arcs.has('211040200:211040300'));});
+check('An unlinked party-quest room never becomes a route from a return map',()=>{const r=Core.mainCityRoute(index,cities,920010601);assert.equal(r.origin,'200000000');assert.equal(r.path,null);assert.equal(r.status,'unlinked');});
+check('Custom city selection respects disconnected continents',()=>{const r=Core.mainCityRoute(index,cities,200010131,'100000000');assert.equal(r.origin,'100000000');assert.equal(r.path,null);});
+check('Only configured main cities can be selected',()=>assert.equal(Core.mainCityRoute(index,cities,200010131,'200010130').status,'unknown'));
+check('Reference search does not invent an arrival or traverse through a reachable city',()=>{const m=[{id:1,name:'city'},{id:2,name:'road'},{id:3,name:'target'}],n={scenes:[],arcs:[{from:1,to:2},{from:3,to:1}]},d={cities:[{id:1}],defaults:{3:{city_id:1}}};let i=Core.createIndex(m,n);assert.equal(Core.mainCityRoute(i,d,3).status,'unlinked');n.arcs.push({from:3,to:2});i=Core.createIndex(m,n);const r=Core.mainCityRoute(i,d,3);assert.equal(r.status,'partial');assert.deepEqual(r.approach,['1','2']);assert.equal(r.path,null);});
+check('Data JavaScript matches JSON',()=>assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root,'data/city-routes.js'),'utf8').replace(/^window.MAP_CITY_ROUTES = /,'').trim().replace(/;$/,'')),cities));
+const routes=maps.map(m=>Core.mainCityRoute(index,cities,m.id)),counts={};for(const r of routes)counts[r.status]=(counts[r.status]||0)+1;
+const report={result:'pass',checks,counts,maps:maps.length,cities:cities.cities.length};
+fs.writeFileSync(path.join(__dirname,'city-route-check.json'),JSON.stringify(report,null,2));
+fs.writeFileSync(path.join(root,'data/city-route-coverage.json'),JSON.stringify({counts,routes},null,2));
+console.log(JSON.stringify(report,null,2));

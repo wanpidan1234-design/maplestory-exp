@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "title": "冒险岛地图集",
+  "scope": "cn-classic",
+  "version": "CMSC",
+  "asset_version": "CMSCV002",
+  "collected_at": "2026-11-01T03:18:24+08:00",
+  "source_url": "https://mxdzlk.com/map/",
+  "source_name": "怀旧冒险岛资料库",
+  "expected_maps": 454,
+  "catalogue_pages": 46,
+  "collected_maps": 454,
+  "layout_count": 11,
+  "layout_only_ids": [],
+  "image_count": 908,
+  "image_bytes": 81113302,
+  "status": "complete",
+  "errors": [],
+  "evidence_status": "provisional",
+  "current_access_verified": false,
+  "limitations": [
+    "完整性仅针对采集时该站 CMSC 地图目录，不代表游戏全部内部地图或全部区服。",
+    "地图、怪物和传送关系来自单一第三方资料站，未逐图实机核验。",
+    "preview_half 为来源提供的半尺寸全貌，不是原始游戏素材。",
+    "限本地查阅，保留来源；未获得再发布授权。"
+  ]
+}

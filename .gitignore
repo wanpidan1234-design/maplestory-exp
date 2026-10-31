@@ -11,6 +11,7 @@
 !/*.py
 !/assets/
 !/docs/
+!/map-atlas/
 /assets/*
 !/assets/damage-digits.json
 !/assets/hud-digits.json
