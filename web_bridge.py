@@ -104,9 +104,10 @@ class Bridge:
                 name, data, future, deadline = self.commands.get_nowait()
             except queue.Empty:
                 break
-            if time.monotonic() > deadline or not future.set_running_or_notify_cancel():
-                if not future.done():
-                    future.set_exception(ValueError('操作已过期，请重新检查状态'))
+            if not future.set_running_or_notify_cancel():
+                continue
+            if time.monotonic() > deadline:
+                future.set_exception(ValueError('操作已过期，请重新检查状态'))
                 continue
             try:
                 future.set_result(self.command(name, data))
