@@ -142,6 +142,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     let stdout = io::stdout();
     let mut output = stdout.lock();
     match args.as_slice() {
+        [cmd, file] if cmd == "locate" => {
+            let image=image::open(file)?.into_rgb8();
+            let region=maple_exp::anchor::Locator::experience()?.field(&image);
+            serde_json::to_writer(&mut output,&region)?;
+            writeln!(output)?;
+        }
+        [cmd, runtime, model, files @ ..] if matches!(cmd.as_str(),"ocr"|"level"|"exp") && !files.is_empty() => {
+            let mut reader=maple_exp::recognition::Recognizer::open(Path::new(runtime),Path::new(model))?;
+            for path in files {
+                let pixels=image::open(path)?.into_rgb8();
+                if cmd=="exp" {
+                    serde_json::to_writer(&mut output,&maple_exp::exp::read(&pixels,&mut reader)?)?;
+                } else if cmd=="level" {
+                    serde_json::to_writer(&mut output,&maple_exp::level::read(&pixels,&mut reader)?)?;
+                } else {
+                    serde_json::to_writer(&mut output, &reader.predict(&pixels)?)?;
+                }
+                writeln!(output)?;
+            }
+        }
         [cmd, text] if cmd == "quiz" => {
             let bank = maple_exp::bank::Bank::bundled()?;
             serde_json::to_writer(&mut output, &bank.lookup(text, 1.0))?;

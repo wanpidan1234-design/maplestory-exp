@@ -69,6 +69,10 @@ impl AutoLevel {
                     return ("overflow", 0);
                 };
                 ledger.total = total;
+                ledger.confirmed_levels += 1;
+                if tail.is_none() {
+                    ledger.level_gaps += 1;
+                }
                 ledger.rates.advance(at, delta, tail.is_none());
                 ledger.last = Some(at);
                 ledger.cap = cap;

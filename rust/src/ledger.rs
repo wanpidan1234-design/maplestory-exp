@@ -15,6 +15,9 @@ pub enum Mode {
 pub struct Ledger {
     pub mode: Mode,
     pub total: u64,
+    pub confirmed_levels: u64,
+    pub level_gaps: u64,
+    pub estimated: bool,
     pub rates: Rates,
     pub(crate) previous: u64,
     pub(crate) cap: Option<u64>,
@@ -109,6 +112,7 @@ impl Ledger {
         }
         let gain = self.cap?.checked_sub(self.previous)?.checked_add(value)?;
         self.total = self.total.checked_add(gain)?;
+        self.confirmed_levels += 1;
         if self.mode == Mode::BlockedPaused {
             self.mode = Mode::Paused;
         } else {
@@ -119,5 +123,10 @@ impl Ledger {
         self.cap = cap;
         self.last = Some(at);
         Some(gain)
+    }
+    pub(crate) fn checkpoint(&self, elapsed: f64) -> serde_json::Value {
+        serde_json::json!({"schema":"maple_exp_tracker_resume","version":1,"total":self.total,
+            "elapsed":elapsed,"estimated":self.estimated,"confirmed_levels":self.confirmed_levels,"level_gaps":self.level_gaps,
+            "rates":if matches!(self.mode,Mode::Tracking | Mode::Frozen){Some(self.rates.snapshot())}else{None}})
     }
 }

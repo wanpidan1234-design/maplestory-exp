@@ -28,12 +28,12 @@ pub(crate) struct FrozenRates {
     pub(crate) observed_seconds: f64,
     pub(crate) numerator: f64,
     pub(crate) weight: f64,
-    segment: u64,
+    pub(crate) segment: u64,
     pub(crate) events: Vec<(f64, u64)>,
     #[serde(default)]
     pub(crate) gap_ages: Vec<f64>,
     #[serde(default)]
-    trend_has_gaps: bool,
+    pub(crate) trend_has_gaps: bool,
 }
 
 fn valid_ages(values: impl Iterator<Item = f64>, duration: f64) -> bool {
@@ -100,6 +100,9 @@ impl Checkpoint {
     pub fn into_ledger(self) -> Ledger {
         Ledger {
             total: self.total,
+            confirmed_levels: self.confirmed_levels,
+            level_gaps: self.level_gaps,
+            estimated: self.estimated,
             mode: Mode::Frozen,
             rates: self.rates.map(Rates::from_frozen).unwrap_or_default(),
             ..Ledger::default()

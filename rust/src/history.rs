@@ -34,6 +34,14 @@ pub fn days(path: &Path) -> rusqlite::Result<Vec<Day>> {
 pub fn resume(path: &Path) -> Result<crate::resume::Checkpoint, Box<dyn std::error::Error>> {
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let tx = db.transaction()?;
+    let checkpoint = read_checkpoint(&tx)?;
+    tx.commit()?;
+    Ok(checkpoint)
+}
+
+pub(crate) fn read_checkpoint(
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<crate::resume::Checkpoint, Box<dyn std::error::Error>> {
     let (session, seq, total, elapsed, payload): (Option<String>, i64, i64, f64, String) = tx
         .query_row(
             "SELECT session_id,seq,total,elapsed,payload FROM resume_state
@@ -72,6 +80,5 @@ pub fn resume(path: &Path) -> Result<crate::resume::Checkpoint, Box<dyn std::err
     } else if seq != 0 || total != 0 || elapsed != 0.0 {
         return Err("detached nonempty resume state".into());
     }
-    tx.commit()?;
     Ok(checkpoint)
 }

@@ -17,9 +17,9 @@
 | 采样调度 · app.py、orb.py、game_capture.py、fast_capture.py | 启动→定位／框选→记录。采样带代次；暂停、重新选区、游戏移动／最小化、旧结果返回、恢复和退出分别更新代次或可信状态。历史写入失败会阻止继续记录。 | Recorder 对代次和提交边界建模；实际窗口归属、DPI、驱动及计时依赖运行环境。 |
 | 经验账本 · tracker.py、auto_level.py | 首帧建基线、正常／零收益、旧时间戳、经验下降、等待等级投票、已阻断、确认升级／跳过差值、暂停与阻断并存、恢复首帧。未知旧上限只记新等级已见部分。 | Ledger 使用 0–3 经验和固定旧上限 4。自动等级和真实数值用独立实现差分。 |
 | 分均与趋势 · tracker.py、minute_chart.py、ui_charts.py、multiscale_view.py | 可信读数推动观察时钟；未预热／预热／就绪、失效、过时、断档接续和未知旧尾。暂停或重启后重新锚定。 | Rust 差分比较五个窗口的观测时长、速率和缺口。连续浮点时间未穷举。 |
-| 识别 · experience_ocr.py、level_ocr.py、hud_digits.py、damage_digits.py、image_assets.py | 模板定位→裁剪→多路候选→置信／字符／几何过滤→接受或拒绝；缓存命中和旧画面过期改变后续路径。 | 控制流索引覆盖；Rust 已移植 HUD 数字模板。经验／等级 ONNX 整链仍待验收。 |
+| 识别 · experience_ocr.py、level_ocr.py、hud_digits.py、damage_digits.py、image_assets.py | 模板定位→裁剪→多路候选→置信／字符／几何过滤→接受或拒绝；缓存命中和旧画面过期改变后续路径。 | Rust 已移植 HUD 数字模板、经验／等级 ONNX 及锚点，经验 277 图含 14 个拒绝结果与 Python 一致；真实游戏长时验收待完成。 |
 | Buff 与声音 · flower_buff.py、flower_service.py、flower_cadence.py | 新图案、候选秒数、确认／估计计时、遮挡、疑似补花、确认无花、固定预测、到期、续花清除。静音、试听、防重叠和持久化是独立状态。 | Forecast 对固定结束锚点、跳过档位、取消和重复播放建模，九个时间区间代表值；像素消歧、声卡和真实声音不在该模型内。 |
-| 历史 · history_store.py、history_calendar.py、history_reader.py、app_time.py、history_view.py | 建立／接续会话→提交明细／按日投影／接续快照→结束或显式清除。保存失败回滚；老库迁移、缓存增量更新、跨北京时间午夜、CSV 导出各有独立分支。 | Recorder 将同一 SQLite 事务抽象为一次提交。Rust 已验证跨天只读汇总。 |
+| 历史 · history_store.py、history_calendar.py、history_reader.py、app_time.py、history_view.py | 建立／接续会话→提交明细／按日投影／接续快照→结束或显式清除。保存失败回滚；老库迁移、缓存增量更新、跨北京时间午夜、CSV 导出各有独立分支。 | Recorder 将同一 SQLite 事务抽象为一次提交。Rust 与 Python 双向恢复 v1 检查点，已验证跨天汇总、事务中途失败和过期写入者。 |
 | 战斗 · combat_service.py、combat_tracker.py、combat_vision.py、monster_counter.py、monster_portraits.py、combat_view.py、ui_damage.py | HP／MP 两帧确认、变化与上限切换；飘字轨迹按位置／时间投票、去重、过期；怪物有血→空血持续→一次击杀→未知名称补记；移动断开连续性。 | Kill 使用单轨迹、饱和计数 2、间隔已达／未达及改名，忽略目标关联几何误差。 |
 | 答题 · quiz_helper.py、quiz_capture.py、quiz_bank.py、quiz_release_entry.py | 选区可用→运行／忙→提交识别；停止／重选改变代次，过时任务丢弃；匹配、近似多候选、无匹配及选项不可见。 | Quiz 把活动代次相等性化为 current/old，单个在途任务。题库与 Rust 另作差分。 |
 | 网页 · web_start.py、web_bridge.py、web/app.js、web/index.html | 配对／断开／换码，来源与 Host、Bearer 检查；入队、满、超时、取消、UI 获权、完成；截图票据绑定游戏几何与时效；前端代次避免旧响应覆盖。 | Access 检查抽象路由、来源、主机及凭证组合；CommandExpiry 检查过期与取消交错。实际 HTTP 由现有回归覆盖。 |
