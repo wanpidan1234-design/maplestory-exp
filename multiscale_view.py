@@ -66,7 +66,7 @@ class MultiscaleWindow:
         self.window = tk.Toplevel(root)
         self.window.title('经验观察器 · 多尺度分均')
         configure_window(self.window)
-        self.window.attributes('-topmost', True)
+        self.window.attributes('-topmost', False)
         self.window.geometry(f'{self.p(720)}x{self.p(680)}')
         self.window.minsize(self.p(640), self.p(600))
         self.window.protocol('WM_DELETE_WINDOW', self.close)

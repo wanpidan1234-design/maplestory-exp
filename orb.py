@@ -1,13 +1,14 @@
 """Transparent, draggable desktop companion for the screen-only EXP engine."""
 import ctypes
 import json
+import os
 import time
 import sys
 import tkinter as tk
 from pathlib import Path
 from PIL import ImageTk
 from app import App, CONFIG
-from game_capture import get_monitors,choose_monitor,game_geometry,USER,wt
+from game_capture import get_monitors,choose_monitor,game_geometry,overlap,USER,wt
 from history_view import HistoryWindow
 from combat_view import CombatWindow
 from multiscale_view import MultiscaleWindow
@@ -23,6 +24,7 @@ import tkinter.font as tkfont
 
 KEY = '#010203'
 PREFS = CONFIG.with_name('orb.json')
+SESSION = CONFIG.with_name('window-session.json')
 
 
 def install_startup_review(root, backend, companion, *, user_requested=False):
@@ -160,16 +162,21 @@ class Orb:
         self.minute_cache_time=0
         self.minute_cache_session=None
         self.config = {}
+        from ui_session import load_session
+        self.saved_session = load_session(SESSION)
+        self.session_ready = False
+        self.session_error = None
         try:
             self.config = json.loads(PREFS.read_text(encoding='utf-8'))
             self.alpha = max(.45, min(1, float(self.config.get('alpha', .58))))
             if self.config.get('orb_style') not in ('single-line-v1','orbit-c-v1'):self.alpha=min(self.alpha,.58)
         except (OSError, ValueError, TypeError):
             pass
+        self.panel_simple = tk.BooleanVar(root, value=self.config.get('panel_simple') is True)
         self.ball = tk.Toplevel(root)
         self.ball.title('MapleStory · 经验悬浮球')
         self.ball.overrideredirect(True)
-        self.ball.attributes('-topmost', True)
+        self.ball.attributes('-topmost', False)
         self.ball.attributes('-transparentcolor', KEY)
         self.ball.attributes('-alpha', self.alpha)
         size = self.p(138)
@@ -241,7 +248,33 @@ class Orb:
 
     def save(self):
         PREFS.parent.mkdir(parents=True,exist_ok=True)
-        PREFS.write_text(json.dumps({'x':self.ball.winfo_x(),'y':self.ball.winfo_y(),'alpha':self.alpha,'orb_style':'orbit-c-v1'}),encoding='utf-8')
+        self.config.update(x=self.ball.winfo_x(),y=self.ball.winfo_y(),alpha=self.alpha,
+                           orb_style='orbit-c-v1',panel_simple=self.panel_simple.get())
+        PREFS.write_text(json.dumps(self.config),encoding='utf-8')
+
+    def set_panel_simple(self):
+        if self.midnight_panel:
+            self.midnight_panel.set_simplified(self.panel_simple.get())
+        self.save()
+        self.save_session()
+
+    def save_session(self):
+        if not getattr(self, 'session_ready', False):
+            return
+        from ui_session import write_session
+        try:
+            self.saved_session = write_session(SESSION, self.review_snapshot(), self.saved_session)
+            self.session_error = None
+        except (OSError, tk.TclError) as error:
+            self.session_error = str(error)
+
+    def restore_session(self, saved=None):
+        try:
+            if saved:
+                from web_restore_ui import restore_ui
+                restore_ui(self, saved)
+        finally:
+            self.session_ready = True
 
     def review_snapshot(self):
         """Lightweight UI metadata, not a screenshot or restoration guarantee."""
@@ -252,6 +285,7 @@ class Orb:
         snapshot = dict(captured_at=time.time(), running=bool(self.backend.running),
                         orb_alpha=self.alpha, orb_style='orbit-c-v1',
                         levelup_style='D', panel_style='midnight-b-v1',
+                        panel_simple=self.panel_simple.get(),
                         combat_expanded=bool(self.midnight_panel and self.midnight_panel.expanded),
                         settings_open=bool(self.midnight_panel and self.midnight_panel.options),
                         scale=self.scale, windows={})
@@ -275,19 +309,29 @@ class Orb:
         self.panel = tk.Toplevel(self.root)
         self.panel.title('\u7ecf\u9a8c\u89c2\u5bdf\u5668 \u00b7 \u5b9e\u65f6\u7edf\u8ba1')
         self.panel.overrideredirect(True)
-        self.panel.attributes('-topmost',True)
+        self.panel.attributes('-topmost',False)
         self.panel.attributes('-alpha',1.0)
-        monitor = choose_monitor(dict(left=self.ball.winfo_x(),top=self.ball.winfo_y(),
+        from ui_session import panel_position
+        remembered = panel_position(getattr(self, 'saved_session', None))
+        anchor_x, anchor_y = remembered or (self.ball.winfo_x(), self.ball.winfo_y())
+        monitor = choose_monitor(dict(left=anchor_x,top=anchor_y,
             width=round(138*self.base_scale),height=round(138*self.base_scale)),get_monitors())
         self.scale = min(self.base_scale, (monitor['height']-50)/PANEL_HEIGHT,
                          (monitor['width']-24)/PANEL_WIDTH)
         self.midnight_panel = MidnightPanel(self,self.panel,self.scale,monitor)
-        width,height = self.p(PANEL_WIDTH),self.p(PANEL_HEIGHT)
+        self.panel.update_idletasks()
+        width,height = self.panel.winfo_width(),self.panel.winfo_height()
         x = self.ball.winfo_x()-width-self.p(12)
         if x<monitor['left']:
             x = self.ball.winfo_x()+round(150*self.base_scale)
         x = max(monitor['left'],min(x,monitor['left']+monitor['width']-width))
         y = max(monitor['top'],min(self.ball.winfo_y(),monitor['top']+monitor['height']-height-20))
+        if remembered:
+            x, y = remembered
+            title = dict(left=x, top=y, width=min(width, 120), height=32)
+            if overlap(title, monitor) < title['width']*title['height']:
+                x = max(monitor['left'],min(x,monitor['left']+monitor['width']-width))
+                y = max(monitor['top'],min(y,monitor['top']+monitor['height']-height))
         self.position(self.panel,x,y)
         self.paint_panel()
         self.ball_gains.clear()
@@ -362,6 +406,8 @@ class Orb:
             self.midnight_panel.paint_combat()
 
     def hide_panel(self):
+        if self.panel and self.panel.winfo_exists():
+            self.save_session()
         if self.midnight_panel:self.midnight_panel.close();self.midnight_panel=None
         if self.panel_level:self.panel_level.close();self.panel_level=None
         if self.panel_gains:self.panel_gains.close();self.panel_gains=None
@@ -369,6 +415,7 @@ class Orb:
             self.panel.destroy()
         self.panel = None
         self.scale = self.base_scale
+        self.save_session()
 
     def feedback_tick(self):
         if self.closing:return
@@ -500,6 +547,7 @@ class Orb:
     def context(self,event):
         menu = tk.Menu(self.ball,tearoff=False,bg=MIDNIGHT['raised'],fg=INK,activebackground=MIDNIGHT['selection'],activeforeground=INK,font=('Microsoft YaHei UI',10))
         menu.add_command(label='展开 / 收起统计',command=self.toggle_panel)
+        menu.add_checkbutton(label='简化显示',variable=self.panel_simple,command=self.set_panel_simple)
         menu.add_command(label='暂停 / 继续',command=self.toggle)
         menu.add_command(label='历史回看 / 每日总计',command=self.show_history)
         menu.add_command(label='多尺度分均',command=self.show_multiscale)
@@ -510,7 +558,9 @@ class Orb:
         menu.add_command(label='重新定位游戏',command=self.backend.auto_game)
         menu.add_command(label='框选经验栏…',command=self.backend.select)
         menu.add_command(label='识别设置…',command=self.show_settings)
-        menu.add_command(label='花 Buff / 音乐提醒…',command=self.show_settings)
+        menu.add_checkbutton(label='花 Buff 声音：'+('已开启' if self.backend.flower.music else '已关闭'),variable=self.backend.flower_music,
+                             command=self.backend.save_flower_settings)
+        menu.add_command(label='试听花 Buff 提示音',command=lambda:self.backend.flower.sound.play(test=True))
         menu.add_command(label='查看本次评审…',command=self.review_view.show_details)
         menu.add_separator()
         menu.add_command(label='退出',command=self.close)
@@ -583,7 +633,7 @@ class Orb:
         self.paint_minutes()
 
     def paint_minutes(self):
-        if not self.midnight_panel:
+        if not self.midnight_panel or getattr(self.midnight_panel,'simplified',False):
             return
         b=self.backend
         now=time.monotonic()
@@ -610,16 +660,29 @@ class Orb:
             request.unlink()
             self.close()
             return
+        try:
+            self._update_display()
+        finally:
+            # One failed canvas item must not disable normal shutdown polling.
+            if not self.closing:
+                try:
+                    self.save_session()
+                finally:
+                    self.ball.after(700,self.update)
+
+    def _update_display(self):
         b = self.backend
         monitor = b.capture_info.get('monitor')
         if monitor and monitor.get('index')!=self.game_monitor:
+            first_monitor = self.game_monitor is None
             self.game_monitor = monitor.get('index')
-            expanded = self.panel is not None
-            self.hide_panel()
-            self.place_ball(monitor['left']+monitor['width']-self.p(173),monitor['top']+self.p(160))
-            if expanded:
-                self.toggle_panel()
-        count = len(b.records)
+            if not (first_monitor and ('x' in self.config or self.saved_session)):
+                expanded = self.panel is not None
+                self.hide_panel()
+                self.place_ball(monitor['left']+monitor['width']-self.p(173),monitor['top']+self.p(160))
+                if expanded:
+                    self.toggle_panel()
+        count = getattr(b,'record_offset',0)+len(b.records)
         if count<self.last_record_count:
             self.history = []
             self.last_good = 0
@@ -631,9 +694,10 @@ class Orb:
         self.paint_ball()
         self.paint_panel()
         self.review_view.tick()
-        self.ball.after(700,self.update)
 
     def close(self):
+        self.save_session()
+        self.save()
         self.closing = True
         self.review_view.close()
         if self.multiscale_window:self.multiscale_window.close()
@@ -643,7 +707,6 @@ class Orb:
         if self.panel_level:self.panel_level.close()
         if self.panel_gains:self.panel_gains.close()
         if self.midnight_panel:self.midnight_panel.close()
-        self.save()
         self.backend.close()
 
 
@@ -663,12 +726,32 @@ if __name__=='__main__':
     root.withdraw()
     backend = App(root)
     orb = Orb(root,backend)
-    if '--paused' in sys.argv:
+    saved_ui = orb.saved_session
+    explicit_restore = '--restore-ui' in sys.argv
+    if explicit_restore:
+        from ui_session import load_session
+        restore_file = Path(sys.argv[sys.argv.index('--restore-ui')+1])
+        saved_ui = load_session(restore_file)
+    root.after(100, lambda: orb.restore_session(saved_ui))
+    if '--web' in sys.argv:
+        from web_bridge import Bridge
+        import webbrowser
+        try:
+            backend.web_bridge = Bridge(backend, orb)
+            # Private, transient launch receipt. Never part of a release/site.
+            CONFIG.with_name('web-connection.json').write_text(json.dumps(dict(
+                url=backend.web_bridge.url(), hosted_url=backend.web_bridge.url(True),
+                pid=os.getpid(), port=backend.web_bridge.port)), encoding='utf-8')
+            if '--no-browser' not in sys.argv:
+                root.after(600, lambda: webbrowser.open(backend.web_bridge.url('--hosted' in sys.argv)))
+        except OSError as error:
+            backend.status.set('网页服务启动失败：'+str(error))
+    if '--paused' in sys.argv or (saved_ui and not saved_ui['ui_windows']['running']):
         backend.status.set('已暂停；点击继续统计开始记录。')
     else:
         root.after(800,backend.auto_game)
     if '--expanded' in sys.argv:
-        root.after(1000,orb.toggle_panel)
+        root.after(1000,lambda: orb.toggle_panel() if orb.panel is None else None)
     if '--history' in sys.argv:
         root.after(1400,orb.show_history)
     if '--combat' in sys.argv:

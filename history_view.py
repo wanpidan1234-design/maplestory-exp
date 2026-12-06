@@ -34,7 +34,7 @@ class HistoryWindow:
         self.window.title('经验观察器 · 历史记录')
         self.window.protocol('WM_DELETE_WINDOW',self.close)
         self.window.bind('<Destroy>',self._destroyed,add='+')
-        self.window.attributes('-topmost',True)
+        self.window.attributes('-topmost',False)
         self.window.geometry('1320x1180')
         self.window.minsize(1100,1080)
         configure_window(self.window)

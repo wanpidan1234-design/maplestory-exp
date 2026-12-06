@@ -256,17 +256,37 @@ class HistoryStore:
         self.last_wall=now
         return payload
 
-    def session_records(self,session=None):
-        """Restore the current export rows and their original sequence mapping."""
+    def iter_session_records(self,session=None,*,limit=None,before_seq=None):
+        """Stream export rows; a bounded tail uses the session/sequence index."""
         session=self.active if session is None else session
+        query='SELECT seq,timestamp,elapsed,current_exp,gain,total,average,hourly,status,raw FROM samples WHERE session_id=?'
+        args=[session]
+        if before_seq is not None:
+            query+=' AND seq<?'
+            args.append(before_seq)
+        if limit is not None:
+            if type(limit) is not int or limit<1:
+                raise ValueError('Record limit must be a positive integer')
+            query='SELECT * FROM ('+query+' ORDER BY seq DESC LIMIT ?) ORDER BY seq'
+            args.append(limit)
+        else:
+            query+=' ORDER BY seq'
+        for sample in self.db.execute(query,args):
+            yield [format_time(sample['timestamp'],'%Y-%m-%d %H:%M:%S'),
+                         sample['elapsed'],sample['current_exp'],sample['gain'],sample['total'],
+                         sample['average'],sample['hourly'],sample['status'],sample['raw']],sample['seq']
+
+    def session_records(self,session=None,*,limit=None):
+        """Restore recent rows without loading the full ledger into memory."""
         rows=[]
         seqs=[]
-        for sample in self.db.execute('SELECT * FROM samples WHERE session_id=? ORDER BY seq',(session,)):
-            rows.append([format_time(sample['timestamp'],'%Y-%m-%d %H:%M:%S'),
-                         sample['elapsed'],sample['current_exp'],sample['gain'],sample['total'],
-                         sample['average'],sample['hourly'],sample['status'],sample['raw']])
-            seqs.append(sample['seq'])
+        for row,seq in self.iter_session_records(session,limit=limit):
+            rows.append(row)
+            seqs.append(seq)
         return rows,seqs
+
+    def session_record_count(self):
+        return self.db.execute('SELECT COUNT(*) FROM samples WHERE session_id=?',(self.active,)).fetchone()[0]
 
     def days(self):
         return [dict(r) for r in self.db.execute('''

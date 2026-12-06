@@ -102,6 +102,43 @@ class AppResumeTests(unittest.TestCase):
         self.assertEqual(seconds, 1)
         self.assertEqual(len(b.records), 2)
 
+    def test_bounded_restore_exports_entire_session_with_failed_unsaved_tail(self):
+        self.populate()
+        b = self.backend
+        self.assertTrue(self.restart())
+        target = Path(self.temp.name)/'before.csv'
+        with patch.object(app.filedialog,'asksaveasfilename',return_value=str(target)):
+            b.export()
+        original = target.read_bytes()
+        with patch.object(app,'RESTORED_RECORD_LIMIT',3):
+            self.assertTrue(self.restart())
+        self.assertEqual(len(b.records),3)
+        self.assertEqual(b.record_offset,63)
+        self.assertEqual(self.status_json()['samples'],66)
+        with patch.object(app.filedialog,'asksaveasfilename',return_value=str(target)):
+            b.export()
+        self.assertEqual(target.read_bytes(),original)
+        b.auto_game()
+        self.receive(50001,5)
+        with patch.object(b.history,'append',side_effect=sqlite3.OperationalError('disk full')):
+            self.receive(50002,15)
+        with patch.object(app.filedialog,'asksaveasfilename',return_value=str(target)):
+            b.export()
+        with target.open(encoding='utf-8-sig',newline='') as stream:
+            rows=list(csv.reader(stream))
+        self.assertEqual(len(rows),69)
+        self.assertEqual(rows[1:67],list(csv.reader(original.decode('utf-8-sig').splitlines()))[1:])
+        self.assertEqual(rows[-2][10],'time_ewma_v1')
+        self.assertTrue(all(value=='' for value in rows[-1][9:]))
+        with patch.object(app,'RESTORED_RECORD_LIMIT',3):
+            self.assertTrue(self.restart())
+        self.assertEqual(self.status_json()['samples'],67)
+        self.assertEqual(len(list(b.export_records())),67)
+        with patch.object(app.messagebox,'askyesno',return_value=True):
+            b.reset()
+        self.assertEqual(list(b.export_records()),[])
+        self.assertEqual(self.status_json()['samples'],0)
+
     def test_pause_and_explicit_reset_do_not_resurrect_old_windows_or_record(self):
         self.populate()
         b = self.backend

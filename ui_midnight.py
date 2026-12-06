@@ -4,6 +4,8 @@ Orb owns recording, history caches and animation lifetimes.  This view owns all
 panel coordinates and native controls; auxiliary windows retain their own theme.
 """
 import ctypes
+import base64
+import io
 import math
 from pathlib import Path
 import time
@@ -11,7 +13,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 
-from PIL import Image, ImageDraw, ImageTk, ImageOps, ImageEnhance
+from PIL import Image, ImageDraw, ImageTk
 from history_store import local_day
 from monster_portraits import Portraits
 from ui_charts import plot, rate_prefix, daily_chart_rows
@@ -33,10 +35,66 @@ def flower_shadow(image, remaining_fraction):
     return Image.alpha_composite(result, overlay).convert('RGB')
 
 
+def flower_timer_background(captured, reference, anchor):
+    """Keep the real border/art; restore only pixels under the old HUD digits.
+
+    The timer is painted separately while covered. Never freeze the old number
+    or replace the full icon with a differently sized stock illustration.
+    """
+    import cv2
+    import numpy as np
+    pixels = np.array(captured.convert('RGB'))
+    height, width = pixels.shape[:2]
+    box, hud = reference.get('box'), reference.get('hud_box')
+    if not box or not hud:
+        return None
+    if not (20 <= width <= 100 and .9 <= width/height <= 1.1):
+        return None
+    # The matcher may fit the inner artwork a few pixels smaller than its
+    # actual slot. Digits extend below that match; use the verified HUD border.
+    x = y = max(1, round(min(width,height)/30))
+    size, icon_height = width-2*x, height-2*y
+    template = np.array(anchor.resize((size, icon_height), Image.Resampling.NEAREST).convert('RGB'))
+    top = round(height*.65)
+    hsv = cv2.cvtColor(pixels, cv2.COLOR_RGB2HSV)
+    yellow = cv2.inRange(hsv, (18,130,170), (40,255,255))
+    # White minute digits share the icon color; limit them to their lower-left
+    # baseline, just as the recognizer does. Yellow digits can be two columns.
+    if reference.get('minutes') is not None or not np.any(yellow[top:]):
+        mask = cv2.inRange(hsv, (0,0,210), (180,65,255))
+        mask[:, round(width*.32):] = 0
+    else:
+        mask = yellow
+    mask[:top] = 0
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    digits = np.zeros_like(mask)
+    for index, (left, upper, w, h, area) in enumerate(stats[1:], 1):
+        if (h >= max(5,(height-top)*.4) and area >= 5 and
+                (np.any(yellow[top:]) or upper+h >= height-4)):
+            digits[labels == index] = 255
+    # Include the game's one-pixel black stroke, while preserving its frame.
+    digits = cv2.dilate(digits, np.ones((3,3), dtype=np.uint8))
+    restore = np.zeros_like(pixels)
+    actual = pixels[y:y+icon_height, x:x+size]
+    # Match the captured darkening row by row, using the timer-free right half.
+    for row in range(icon_height):
+        bright = template[row, size//2:].mean(axis=1) > 100
+        gain = (np.median(actual[row,size//2:][bright].mean(axis=1) /
+                          template[row,size//2:][bright].mean(axis=1)) if bright.any() else .4)
+        restore[y+row,x:x+size] = np.uint8(np.clip(template[row]*min(1,max(.15,gain)),0,255))
+    region = np.zeros_like(digits)
+    region[y:y+icon_height,x:x+size] = 255
+    selected = (digits > 0) & (region > 0)
+    pixels[selected] = restore[selected]
+    return Image.fromarray(pixels)
+
+
 WIDTH = 285
 HEIGHT = 910
 CONTENT_HEIGHT = 1208
 FOOTER = 90
+SOUND_BAR_HEIGHT = 32
+SIMPLE_HEIGHT = 308 + SOUND_BAR_HEIGHT
 COMBAT_EXTRA = 350
 NUMBER_FONT = 'Bahnschrift'
 
@@ -93,6 +151,9 @@ class MidnightPanel:
         self.orb, self.window, self.scale, self.monitor = orb, window, scale, monitor
         self.palette = MIDNIGHT
         self.expanded = False
+        self.simplified = False
+        self.full_item_states = {}
+        self.full_scroll = 0
         self.closed = False
         self.note_extra = 0
         self.kill_scope = getattr(orb, 'kill_scope', '今日')
@@ -135,6 +196,9 @@ class MidnightPanel:
                                ('<Escape>',lambda event: orb.hide_panel())):
             self.window_bindings[event] = window.bind(event,callback,add='+')
         self._reflow()
+        if getattr(orb, 'panel_simple', None) is not None and orb.panel_simple.get():
+            self.set_simplified(True, refresh=False)
+        self.flower_after = self.window.after(100, self._flower_tick)
 
     def p(self, value):
         return round(value * self.scale)
@@ -248,31 +312,59 @@ class MidnightPanel:
         self.line((0,70,WIDTH,70))
         c.create_image(self.p(24),self.p(26),image=self.icon('crosshair',MIDNIGHT['accent']))
         self.panel_title = self.text(41,26,'经验观察器',14,bold=True)
+        self.button('flower_indicator',122,11,82,'花声已关闭',self.toggle_flower_sound,height=29)
+        self.controls['flower_indicator'].configure(font=(FONT,-self.p(11)),
+            bg='#1b344a',highlightbackground='#1b344a')
         self.status_dot = c.create_oval(*[self.p(v) for v in (21,51,26,56)],fill=MIDNIGHT['success'],outline='')
         self.session_state = self.text(34,54,'等待识别',11,MIDNIGHT['muted'])
         self.button('settings',208,11,29,'',self.toggle_options,icon='settings',height=29)
         self.button('collapse',244,11,29,'',self.orb.hide_panel,icon='close',height=29)
         for name in ('settings','collapse'):
             self.controls[name].configure(bg='#1b344a',highlightbackground='#1b344a')
+        self.simple_switch = tk.Checkbutton(c,text='简化显示',variable=self.orb.panel_simple,
+            command=self.orb.set_panel_simple,bg='#1b344a',fg=MIDNIGHT['muted'],
+            activebackground='#1b344a',activeforeground=MIDNIGHT['ink'],
+            selectcolor=MIDNIGHT['surface'],font=(FONT,-self.p(11)),
+            bd=0,highlightthickness=1,highlightbackground='#1b344a',
+            highlightcolor=MIDNIGHT['accent'],cursor='hand2',takefocus=True)
+        self.simple_switch.bind('<Return>',lambda event: (self.simple_switch.invoke(),'break')[1])
+        c.create_window(self.p(181),self.p(42),window=self.simple_switch,anchor='nw',
+                        width=self.p(92),height=self.p(24))
         self.text(16,88,'当前分均',12,MIDNIGHT['muted'])
         self.panel_subtitle = self.text(264,88,'1min 窗口',12,MIDNIGHT['muted'],anchor='e')
         self.live_value = self.text(16,126,'—',48,number=True)
         self.live_unit = self.text(16,158,'经验 / 分',11,MIDNIGHT['muted'])
         self.live_hour = self.text(83,158,'折算 — / 时',11,MIDNIGHT['muted'])
         icon = Image.open(Path(__file__).parent/'assets/holy-symbol-anchor.png').convert('RGB')
+        self.flower_anchor = icon.copy()
         icon = icon.resize((self.p(36), self.p(36)), Image.Resampling.NEAREST)
         self.flower_base = icon
         self.flower_shadow_key = None
         self.flower_shadow_photo = None
+        self.flower_hud_key = None
+        self.flower_hud_photo = None
+        self.flower_reference_key = None
+        self.flower_reference_photo = None
         self.flower_images = {
-            True: ImageTk.PhotoImage(icon, master=c),
-            False: ImageTk.PhotoImage(ImageEnhance.Brightness(ImageOps.grayscale(icon)).enhance(.4), master=c)}
-        self.flower_icon = c.create_image(self.p(226),self.p(105),image=self.flower_images[False],anchor='nw',tags=('flower',))
+            True: ImageTk.PhotoImage(icon, master=c)}
+        # Tk retains an image name, not the Python PhotoImage owner. Keep the
+        # currently bound image alive even when an inference cache is cleared.
+        self.flower_display_photo = self.flower_images[True]
+        self.flower_icon = c.create_image(self.p(226),self.p(105),image=self.flower_images[True],anchor='nw',tags=('flower',))
         self.flower_outline = [self.text(228+dx,138+dy,'—',12,'#101820',anchor='sw',bold=True,number=True,tags=('flower',))
                                for dx,dy in ((-1,0),(1,0),(0,-1),(0,1))]
         self.flower_timer = self.text(228,138,'—',12,'#ffdf53',anchor='sw',bold=True,number=True,tags=('flower',))
-        self.flower_caption = self.text(244,149,'等待',9,MIDNIGHT['muted'],anchor='center',tags=('flower',))
+        c.itemconfigure('flower', state='hidden')
         c.tag_bind('flower','<Button-1>',lambda event:self.orb.show_settings())
+        self.text(244,101,'已结束',9,MIDNIGHT['muted'],anchor='center',tags=('flower-ended',))
+        self.flower_ended = self.text(244,113,'—',9,MIDNIGHT['muted'],anchor='center',
+                                      number=True,tags=('flower-ended',))
+        c.itemconfigure('flower-ended', state='hidden')
+        self.flower_prediction_label = self.text(244,130,'预计下次',9,MIDNIGHT['muted'],
+                                                anchor='center',tags=('flower-prediction',))
+        self.flower_prediction = self.text(244,142,'02:00',10,MIDNIGHT['accent'],anchor='center',
+                                          number=True,tags=('flower-prediction',))
+        c.itemconfigure('flower-prediction', state='hidden')
         self.percent_minute = self.text(16,180,'— % / 分',12,MIDNIGHT['muted'])
         self.percent_hour = self.text(264,180,'— % / 时',12,MIDNIGHT['muted'],anchor='e')
         self.eta_label = self.text(16,202,'预计升级',12,MIDNIGHT['muted'])
@@ -285,6 +377,7 @@ class MidnightPanel:
             fill = self.line((x,268,x,268),MIDNIGHT['accent'],3,capstyle='round',state='hidden')
             caption = self.text(x,278,'等待采样',9,MIDNIGHT['muted'],anchor='nw',width=self.p(77))
             self.rate_progress[seconds] = dict(track=track,fill=fill,caption=caption,x=x,y=268,width=70)
+        core_items = set(c.find_all())
         self.line((16,308,264,308))
         self.text(16,326,'当前经验',12,MIDNIGHT['muted'])
         c.create_rectangle(self.p(223),self.p(315),self.p(264),self.p(337),outline=MIDNIGHT['line'])
@@ -323,6 +416,8 @@ class MidnightPanel:
         self.text(16,1004,'今日每分钟获得',12,tags=('tail',))
         self.day_caption=self.text(264,1021,'北京时间 · 仅记录分钟',10,MIDNIGHT['muted'],anchor='e',tags=('tail',))
         self.detail = self.text(16,1098,'',10,MIDNIGHT['muted'],anchor='nw',width=self.p(248),tags=('tail',))
+        for item in set(c.find_all())-core_items:
+            c.addtag_withtag('full-only',item)
         self.footer = tk.Frame(c,bg='#1a3248',highlightbackground=MIDNIGHT['line'],highlightthickness=1)
         self.footer.place(relx=0,rely=1,anchor='sw',relwidth=1,height=self.p(FOOTER))
         self.button('history',9,6,94,' 历史记录',self.orb.show_history,icon='history',height=32,parent=self.footer)
@@ -330,6 +425,15 @@ class MidnightPanel:
         self.button('preview',183,6,94,' 升级预览',self.orb.celebrate_level,icon='bolt',height=32,parent=self.footer)
         self.button('review',9,46,164,'后台评审',self.show_review,height=32,parent=self.footer)
         self.toggle_tag = self.button('pause',181,46,94,' 暂停',self.orb.toggle,icon='pause',height=32,primary=True,parent=self.footer)
+        self.sound_bar = tk.Frame(c,bg='#1a3248',highlightbackground=MIDNIGHT['line'],highlightthickness=1)
+        self.sound_label = tk.Label(self.sound_bar,text='花 Buff 声音：已关闭',anchor='w',
+            bg='#1a3248',fg=MIDNIGHT['muted'],font=(FONT,-self.p(11)),padx=0)
+        self.sound_label.place(x=self.p(12),y=self.p(4),width=self.p(168),height=self.p(24))
+        self.button('flower_sound',180,4,43,'开启',self.toggle_flower_sound,height=24,parent=self.sound_bar)
+        self.button('flower_test',224,4,47,'试听',self.test_flower_sound,height=24,parent=self.sound_bar)
+        self.controls['flower_test'].configure(font=(FONT,-self.p(11)))
+        self.sound_status_key = None
+        self.paint_flower_sound()
         self.kill_portraits = Portraits(c)
         self.kill_photos = []
 
@@ -369,26 +473,77 @@ class MidnightPanel:
             setattr(self.orb,name,getattr(self,name))
         self.orb.panel_canvas = self.canvas
 
-    def _reflow(self):
-        total = CONTENT_HEIGHT + (COMBAT_EXTRA if self.expanded else 0) + self.note_extra
+    def set_simplified(self, enabled, *, refresh=True):
+        enabled = bool(enabled)
+        if self.simplified == enabled:
+            return
+        if refresh and self.orb.panel_level and self.orb.panel_level.active:
+            self.orb.panel_level.finish()
+        if enabled:
+            if refresh:
+                self.window.update_idletasks()
+                self.orb.config['panel_full_size'] = [self.window.winfo_width()/self.scale,
+                                                     self.window.winfo_height()/self.scale]
+            self.full_scroll = self.canvas.yview()[0]
+            self.full_item_states = {item:self.canvas.itemcget(item,'state')
+                                    for item in self.canvas.find_withtag('full-only')}
+            self.canvas.itemconfigure('full-only',state='hidden')
+        else:
+            for item,state in self.full_item_states.items():
+                self.canvas.itemconfigure(item,state=state)
+        self.simplified = enabled
+        if enabled:
+            self.footer.place_forget()
+        else:
+            self.footer.place(relx=0,rely=1,anchor='sw',relwidth=1,height=self.p(FOOTER))
+        self.canvas.yview_moveto(0)
+        if refresh:
+            self.orb.paint_panel()
+            self.orb.paint_minutes()
+            self.orb.refresh_panel_gains()
+        # Painting can reflow a newly changed status note. Restore the user's
+        # full window size and scroll after that update, not before it.
+        self._reflow(restore_size=not enabled)
+        if not enabled:
+            self.canvas.yview_moveto(self.full_scroll)
+        if refresh:
+            self.simple_switch.focus_set()
+
+    def _reflow(self, *, restore_size=False):
+        total = CONTENT_HEIGHT + SOUND_BAR_HEIGHT + (COMBAT_EXTRA if self.expanded else 0) + self.note_extra
+        if self.simplified:
+            total = SIMPLE_HEIGHT - SOUND_BAR_HEIGHT
         self.content_height = total
         max_height = max(self.p(FOOTER+120), self.monitor['height']-36)
         height = min(self.p(HEIGHT + (COMBAT_EXTRA if self.expanded else 0)),max_height)
-        self.window.geometry(f'{self.p(WIDTH)}x{height}')
+        width = self.p(WIDTH)
+        if self.simplified:
+            height = min(self.p(SIMPLE_HEIGHT),max_height)
+        elif restore_size:
+            saved = self.orb.config.get('panel_full_size')
+            if (isinstance(saved,list) and len(saved)==2 and all(
+                    isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v)
+                    and 120 <= v <= 10000 for v in saved)):
+                width,height = min(self.p(saved[0]),self.monitor['width']),min(self.p(saved[1]),max_height)
+        self.window.geometry(f'{width}x{height}')
         self._schedule_region()
         self.canvas.configure(scrollregion=(0,0,self.p(WIDTH),self.p(total)))
         self._sync_viewport(height)
         if self.window.winfo_viewable():
-            x = max(self.monitor['left'],min(self.window.winfo_x(),self.monitor['left']+self.monitor['width']-self.p(WIDTH)))
+            x = max(self.monitor['left'],min(self.window.winfo_x(),self.monitor['left']+self.monitor['width']-width))
             y = max(self.monitor['top'],min(self.window.winfo_y(),self.monitor['top']+self.monitor['height']-height-10))
             self.orb.position(self.window,x,y)
 
     def _sync_viewport(self, height):
         """Keep added charts reachable when restoring a smaller saved window."""
         self.visible_height = height/self.scale
-        self.layout_boxes['footer'] = (0,self.visible_height-FOOTER,WIDTH,FOOTER)
-        if height < self.p(self.content_height):
-            self.scrollbar.place(x=self.p(WIDTH-12),y=self.p(71),width=self.p(10),height=height-self.p(FOOTER+73))
+        footer = 0 if self.simplified else FOOTER
+        self.sound_bar.place(relx=0,rely=1,y=-self.p(footer),anchor='sw',relwidth=1,
+                             height=self.p(SOUND_BAR_HEIGHT))
+        self.sound_bar.lift()
+        self.layout_boxes['footer'] = (0,self.visible_height-footer,WIDTH,footer)
+        if not self.simplified and height < self.p(self.content_height):
+            self.scrollbar.place(x=self.p(WIDTH-12),y=self.p(71),width=self.p(10),height=height-self.p(FOOTER+SOUND_BAR_HEIGHT+73))
             self.scrollbar.lift()
         else:
             self.scrollbar.place_forget()
@@ -447,7 +602,10 @@ class MidnightPanel:
         if refresh and self.orb.panel_level and self.orb.panel_level.active:
             self.orb.panel_level.finish()
         self.expanded = expanded
-        self.canvas.itemconfigure('combat',state='normal' if self.expanded else 'hidden')
+        self.canvas.itemconfigure('combat',state='normal' if self.expanded and not self.simplified else 'hidden')
+        if self.simplified:
+            for item in self.canvas.find_withtag('combat'):
+                self.full_item_states[item] = 'normal' if expanded else 'hidden'
         self.canvas.itemconfigure(self.chevron,image=self.icon('chevron_up' if expanded else 'chevron'))
         self.canvas.move('tail',0,self.p(COMBAT_EXTRA if self.expanded else -COMBAT_EXTRA))
         self._reflow()
@@ -468,17 +626,21 @@ class MidnightPanel:
         self.paint_combat()
 
     def _wheel(self,event):
+        if self.simplified:
+            return 'break'
         if self.content_height > self.visible_height:
             self.canvas.yview_scroll(-int(event.delta/120),'units')
             return 'break'
 
     def _reveal(self,item):
+        if self.simplified:
+            return
         if self.content_height <= self.visible_height:
             return
         y = self.canvas.coords(item)[1]/self.scale
         top = self.canvas.canvasy(0)/self.scale
-        if y < top or y+32 > top+self.visible_height-FOOTER:
-            target = max(0,y-self.visible_height+FOOTER+42) if y>=top else max(0,y-10)
+        if y < top or y+32 > top+self.visible_height-FOOTER-SOUND_BAR_HEIGHT:
+            target = max(0,y-self.visible_height+FOOTER+SOUND_BAR_HEIGHT+42) if y>=top else max(0,y-10)
             self.canvas.yview_moveto(target/self.content_height)
 
     def _drag_start(self,event):
@@ -540,10 +702,107 @@ class MidnightPanel:
         if view is not None:
             view.show_details()
 
+    def toggle_flower_sound(self):
+        backend = self.orb.backend
+        service = getattr(backend, 'flower', None)
+        if service is None:
+            return
+        backend.flower_music.set(not service.music)
+        if backend.flower_music.get():
+            backend.flower_enabled.set(True)
+        backend.save_flower_settings()
+        self.paint_flower_sound()
+
+    def test_flower_sound(self):
+        service = getattr(self.orb.backend, 'flower', None)
+        if service is not None:
+            service.sound.play(test=True)
+        self.paint_flower_sound()
+
+    def paint_flower_sound(self):
+        if not hasattr(self, 'sound_label'):
+            return
+        backend = self.orb.backend
+        service = getattr(backend, 'flower', None)
+        music = bool(service is not None and service.music)
+        enabled = bool(service is not None and service.enabled)
+        error = service.sound.error if service is not None else None
+        playing = bool(service is not None and
+                       time.monotonic() < service.sound.playing_until)
+        if not music:
+            state, color = '已关闭', MIDNIGHT['muted']
+        elif not enabled:
+            state, color = '已开 / 提醒关闭', MIDNIGHT['warning']
+        elif not backend.running:
+            state, color = '已开 / 已暂停', MIDNIGHT['warning']
+        elif error:
+            state, color = '已开 / 播放失败', MIDNIGHT['warning']
+        else:
+            state, color = '已开启', MIDNIGHT['success']
+        key = (state, color, music, playing, service is not None)
+        if key != self.sound_status_key:
+            self.sound_label.configure(text=f'花 Buff 声音：{state}',fg=color)
+            self.controls['flower_indicator'].configure(text='花声已开启' if music else '花声已关闭',
+                fg=color,state='normal' if service is not None else 'disabled')
+            self.controls['flower_sound'].configure(text='关闭' if music else '开启',
+                state='normal' if service is not None else 'disabled')
+            self.controls['flower_test'].configure(text='播放中' if playing else '试听',
+                state='disabled' if playing or service is None else 'normal')
+            self.sound_status_key = key
+
     def paint_flower(self, buff, running):
-        active = buff['enabled'] and running and buff['state'] in ('active','soon','present')
+        self.paint_flower_sound()
+        hud = buff.get('hud_png')
+        active = buff['enabled'] and running and (bool(hud) or buff['state'] in ('active','soon','present'))
+        ended = (buff['enabled'] and running and not active and buff.get('absence_confirmed')
+                 and buff.get('last_ended_at') is not None)
+        self.canvas.itemconfigure('flower-ended', state='normal' if ended else 'hidden')
+        if ended:
+            self.canvas.itemconfigure(self.flower_ended, text=buff.get('last_ended_elapsed_text', '—'))
+        prediction = buff.get('next_application') if buff['enabled'] and running and not active else None
+        self.canvas.itemconfigure('flower-prediction', state='normal' if prediction else 'hidden')
+        if prediction:
+            self.canvas.itemconfigure(self.flower_prediction_label, text=prediction['label'])
+            self.canvas.itemconfigure(self.flower_prediction, text=prediction['text'])
+        self.canvas.itemconfigure('flower', state='normal' if active else 'hidden')
+        if not active:
+            self.flower_reference_key = self.flower_reference_photo = None
+            return
+        if hud:
+            if hud != self.flower_hud_key:
+                with Image.open(io.BytesIO(base64.b64decode(hud))) as source:
+                    # Keep the game's pixel size whenever it fits the slot.
+                    # Fractional upscaling changes the original bitmap font.
+                    width = min(source.width, self.p(48))
+                    picture = source.resize((width, round(source.height*width/source.width)), Image.Resampling.NEAREST)
+                    self.flower_hud_photo = ImageTk.PhotoImage(picture, master=self.canvas)
+                self.flower_hud_key = hud
+            self.canvas.coords(self.flower_icon, self.p(244)-self.flower_hud_photo.width()/2, self.p(105))
+            self.canvas.itemconfigure(self.flower_icon, image=self.flower_hud_photo)
+            self.flower_display_photo = self.flower_hud_photo
+            for item in [self.flower_timer, *self.flower_outline]:
+                self.canvas.itemconfigure(item, state='hidden')
+            return
+        reference = buff.get('hud_reference')
+        reference_photo = None
+        if reference:
+            key = (reference['png'], tuple(reference.get('box') or ()),
+                   tuple(reference.get('hud_box') or ()), reference.get('minutes'))
+            if key != self.flower_reference_key:
+                with Image.open(io.BytesIO(base64.b64decode(reference['png']))) as source:
+                    picture = flower_timer_background(source, reference, self.flower_anchor)
+                    if picture is not None:
+                        width = min(source.width, self.p(48))
+                        picture = picture.resize((width, round(source.height*width/source.width)), Image.Resampling.NEAREST)
+                        self.flower_reference_photo = ImageTk.PhotoImage(picture, master=self.canvas)
+                    else:
+                        self.flower_reference_photo = None
+                self.flower_reference_key = key
+            reference_photo = self.flower_reference_photo
         remaining = buff.get('remaining_seconds')
-        if active and remaining is not None:
+        if reference_photo is not None:
+            picture = reference_photo
+        elif active and remaining is not None:
             fraction = max(0, min(1, remaining/120))
             key = round(fraction*self.flower_base.height, 2)
             if key != self.flower_shadow_key:
@@ -552,33 +811,42 @@ class MidnightPanel:
             picture = self.flower_shadow_photo
         else:
             picture = self.flower_images[active]
+        left = self.p(244)-picture.width()/2 if reference_photo is not None else self.p(226)
+        self.canvas.coords(self.flower_icon, left, self.p(105))
         self.canvas.itemconfigure(self.flower_icon,image=picture)
-        timer, caption = '—', '等待'
-        if not buff['enabled']:
-            caption = '已关闭'
-        elif not running:
-            caption = '已暂停'
-        elif buff['seconds'] is not None:
+        self.flower_display_photo = picture
+        if reference_photo is not None:
+            timer_x, timer_y = left+round(picture.width()*.033), self.p(105)+picture.height()-1
+            font = ('Arial', -max(9, round(picture.height()*.3)), 'bold')
+        else:
+            timer_x, timer_y = self.p(228), self.p(138)
+            font = (NUMBER_FONT, -self.p(12), 'bold')
+        for item, (dx,dy) in zip([self.flower_timer, *self.flower_outline],
+                                 ((0,0),(-1,0),(1,0),(0,-1),(0,1))):
+            self.canvas.coords(item, timer_x+dx, timer_y+dy)
+            self.canvas.itemconfigure(item, font=font)
+        timer = ''
+        if buff['seconds'] is not None:
             timer = str(buff['seconds'])
-            caption = '预计' if buff.get('estimated') else '花'
         elif buff['minutes'] is not None:
-            timer = f"{buff['minutes']}分"
-            caption = '预计' if buff.get('estimated') else '花'
-        elif buff['state'] == 'present':
-            caption = '读秒中'
-        elif buff['text'] == '未见花 Buff':
-            caption = '未检测到'
-        elif buff['text'] == '花 · 待确认':
-            caption = '待确认'
-        if buff['audio_error'] and buff['music']:
-            caption = '预计' if buff.get('estimated') else '音效异常'
-        if not active:
-            timer = '—'
+            timer = str(buff['minutes'])
+        timer = buff.get('timer_label', timer)
         for item in [self.flower_timer, *self.flower_outline]:
             self.canvas.itemconfigure(item,text=timer)
         self.canvas.itemconfigure(self.flower_timer,fill='#ffdf53' if buff['seconds'] is not None else '#ffffff')
-        self.canvas.itemconfigure(self.flower_caption,text=caption,
-                                  fill=MIDNIGHT['warning'] if buff.get('estimated') or buff['audio_error'] else MIDNIGHT['muted'])
+
+    def _flower_tick(self):
+        self.flower_after = None
+        if self.closed:
+            return
+        try:
+            if self.window.winfo_viewable():
+                service = getattr(self.orb.backend, 'flower', None)
+                if service is not None:
+                    self.paint_flower(service.snapshot(), self.orb.backend.running)
+        finally:
+            if not self.closed:
+                self.flower_after = self.window.after(100, self._flower_tick)
 
     def paint(self, snapshot, window_display):
         b,c = self.orb.backend,self.canvas
@@ -630,6 +898,8 @@ class MidnightPanel:
                  MIDNIGHT['warning'] if held else MIDNIGHT['muted'],number=False)
         self.fit(self.eta_value,eta_text,12,164,
                  MIDNIGHT['warning'] if held else MIDNIGHT['ink'],number=False)
+        self.toggle_tag.configure(text=' 处理变化' if b.tracker.blocked else ' 暂停' if b.running else ' 继续',
+            image=self.icon('pause' if b.running else 'play',MIDNIGHT['surface']))
         for seconds,item in self.inline_rates.items():
             sample = window_display(snapshot,seconds)
             controls = self.rate_progress[seconds]
@@ -639,6 +909,8 @@ class MidnightPanel:
             c.coords(controls['fill'],self.p(x),self.p(y),self.p(x+width*sample['ratio']),self.p(y))
             c.itemconfigure(controls['fill'],state='normal' if sample['ratio']>0 else 'hidden',fill=value_color)
             c.itemconfigure(controls['caption'],text=sample['caption'],fill=value_color if held else MIDNIGHT['muted'])
+        if getattr(self,'simplified',False):
+            return
         self.fit(self.current_value,f'{current_exp:,}' if current_exp is not None else '—',27,170,
                  MIDNIGHT['warning'] if held else MIDNIGHT['ink'])
         self.fit(self.current_percent,f'{pct:.2f}%' if pct is not None else '待识别',13,70,
@@ -648,8 +920,6 @@ class MidnightPanel:
         x,y,width = self.exp_box
         c.coords(self.progress,self.p(x),self.p(y),self.p(x+width*max(0,min(100,pct or 0))/100),self.p(y))
         c.itemconfigure(self.progress,state='normal' if pct is not None else 'hidden')
-        self.toggle_tag.configure(text=' 处理变化' if b.tracker.blocked else ' 暂停' if b.running else ' 继续',
-            image=self.icon('pause' if b.running else 'play',MIDNIGHT['surface']))
         if b.tracker.blocked:
             note='经验下降已暂停 · 点击“处理变化”确认升级或跳过'
         elif visibility_paused:
@@ -680,6 +950,8 @@ class MidnightPanel:
         self.paint_combat()
 
     def paint_combat(self):
+        if getattr(self,'simplified',False):
+            return
         c = self.canvas
         service = getattr(self.orb.backend,'combat',None)
         known = service is not None and service.tracker.frame_count>0
@@ -730,6 +1002,8 @@ class MidnightPanel:
         self.controls['kill_next'].configure(state='normal' if pages>1 else 'disabled')
 
     def paint_minutes(self, curve, bars, time_range, day_curve=()):
+        if getattr(self,'simplified',False):
+            return
         offset = COMBAT_EXTRA if self.expanded else 0
         for name,rows,is_bars in (('curve',curve,False),('bars',bars,True),('daily',self.daily_rows,True)):
             x,y,width,height = self.chart_boxes[name]
@@ -742,6 +1016,8 @@ class MidnightPanel:
         self.canvas.itemconfigure(self.day_caption,text=f'北京时间 · 已记录 {len(day_curve)} 分钟')
 
     def gain_lanes(self):
+        if self.simplified:
+            return {}
         lanes = {'exp':(262,350,100,MIDNIGHT['accent'],8,'e')}
         if self.expanded:
             lanes.update(damage_dealt=(132,685,80,MIDNIGHT['accent'],8,'e'),
@@ -750,6 +1026,12 @@ class MidnightPanel:
 
     def close(self):
         self.closed = True
+        if self.flower_after is not None:
+            try:
+                self.window.after_cancel(self.flower_after)
+            except tk.TclError:
+                pass
+            self.flower_after = None
         if self.region_after is not None:
             try:
                 self.window.after_cancel(self.region_after)

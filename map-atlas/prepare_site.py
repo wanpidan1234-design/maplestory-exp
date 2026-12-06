@@ -9,7 +9,7 @@ DEST = ROOT.parent / "sites" / "maplestory-map-atlas" / "dist"
 
 def main():
     DEST.mkdir(parents=True, exist_ok=True)
-    for name in ("index.html", "atlas.css", "atlas.js", "navigation-core.js", "about.html"):
+    for name in ("index.html", "atlas.css", "atlas.js", "navigation-core.js", "roar-core.js", "about.html"):
         text = (ROOT / name).read_text(encoding="utf-8")
         if name == "index.html":
             text = text.replace("冒险岛国服怀旧服本地地图集", "冒险岛国服怀旧服地图集")
@@ -32,7 +32,7 @@ def main():
     for name, value in (("maps.json", payload), ("manifest.json", payload["meta"])):
         (DEST / "data" / name).write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (DEST / "data/maps.js").write_text("window.MAP_ATLAS = " + json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + ";\n", encoding="utf-8")
-    for name in ("navigation.json", "navigation.js", "city-routes.json", "city-routes.js"):
+    for name in ("navigation.json", "navigation.js", "city-routes.json", "city-routes.js", "roar-spots.json", "roar-spots.js"):
         shutil.copy2(ROOT / 'data' / name, DEST / 'data' / name)
     # Host only requested navigation and map resources, not scraped HTML, logs,
     # local filesystem paths, test browsers, or the parent application's files.

@@ -210,9 +210,11 @@ class ExperienceOCR:
         glyphs=mask[y:y+h,x:x+w]
         occupied=np.flatnonzero((glyphs>0).any(axis=0))
         groups=np.split(occupied,np.where(np.diff(occupied)>1)[0]+1)
-        # One integer glyph with the attached tail, then two full digit glyphs.
+        # One to three integer glyphs, then two full fractional digit glyphs.
+        # The observed decimal tail belongs to the LAST integer glyph, even
+        # after crossing 10%; its position is never inferred from OCR digits.
         # An absent fractional digit or a detached mark is not repaired here.
-        if len(groups)!=3:return None
+        if not 3<=len(groups)<=5:return None
         for group in groups:
             rows=np.flatnonzero((glyphs[:,group]>0).any(axis=1))
             if (rows[-1]-rows[0]+1<h*.85 or rows[0]>h*.15
@@ -221,7 +223,8 @@ class ExperienceOCR:
             # still fool OCR at high confidence, but lacks that complete stem.
             if len(group)<h*.55 and not (len(group)<=h*.4
                     and (glyphs[:,group]>0).sum(axis=0).max()>=h*.85):return None
-        first=groups[0]
+        if any(b[0]-a[-1]-1>h*.7 for a,b in zip(groups[:-3],groups[1:-2])):return None
+        first=groups[-3]
         upper=np.flatnonzero((glyphs[:round(h*.7),first]>0).any(axis=0))
         if not upper.size:return None
         split=int(first[0]+upper[-1]+1)
@@ -231,8 +234,8 @@ class ExperienceOCR:
         rows=np.flatnonzero((tail>0).any(axis=1))
         if (not rows.size or rows[0]<h*.70 or rows[-1]<h-2
                 or not 2<=len(rows)<=max(3,round(h*.3))):return None
-        if (groups[1][0]-first[-1]-1<h*.3
-                or groups[2][0]-groups[1][-1]-1>h*.7):return None
+        if (groups[-2][0]-first[-1]-1<h*.3
+                or groups[-1][0]-groups[-2][-1]-1>h*.7):return None
         gap=np.zeros((h,max(2,round(h*.3))),dtype=np.uint8)
         return np.concatenate((glyphs[:,:split],gap,glyphs[:,split:]),axis=1)
 
@@ -246,7 +249,7 @@ class ExperienceOCR:
             for index,variant in enumerate(variants):
                 raw,score=self.recognize(variant)
                 details.append(('percent: '+raw,round(score,3)))
-                pattern=r'\s*(\d)\.\s*(\d{2})\s*' if explicit_point else r'\s*(\d{1,3})[. ,]+(\d{2})\s*'
+                pattern=r'\s*(\d{1,3})\.\s*(\d{2})\s*' if explicit_point else r'\s*(\d{1,3})[. ,]+(\d{2})\s*'
                 match=re.fullmatch(pattern,raw)
                 value=None
                 if score>=.75 and match:

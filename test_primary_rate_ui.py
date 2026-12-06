@@ -1,5 +1,7 @@
 """The main UI consumes observed 60-second rates, independently of its trend."""
 from types import SimpleNamespace
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -11,6 +13,16 @@ from app_time import local_day
 
 
 class PrimaryRateUiTests(unittest.TestCase):
+    def test_display_error_cannot_stop_normal_shutdown_polling(self):
+        view = Orb.__new__(Orb)
+        view.closing = False
+        view.ball = Mock()
+        view._update_display = Mock(side_effect=RuntimeError('bad canvas item'))
+        with tempfile.TemporaryDirectory() as directory, patch('orb.CONFIG', Path(directory)/'settings.json'):
+            with self.assertRaisesRegex(RuntimeError, 'bad canvas item'):
+                view.update()
+        view.ball.after.assert_called_once_with(700, view.update)
+
     def make_orb(self, value=100, state='warming', observed=40):
         primary = dict(value=value, state=state, observed_seconds=observed,
                        window_seconds=60, algorithm='observed_window_v1')

@@ -53,5 +53,48 @@ class AbsolutePreprocessingTests(unittest.TestCase):
                 self.assertEqual(self.ocr._absolute(self.frame,[])[0],expected)
 
 
+class PercentPointGeometryTests(unittest.TestCase):
+    @staticmethod
+    def crop(integer_digits=2):
+        # Synthetic complete glyphs with an observed low decimal tail on the
+        # final integer glyph; this tests geometry, not OCR font accuracy.
+        image=np.zeros((23,integer_digits*13+40,3),dtype=np.uint8)
+        starts=[5+i*13 for i in range(integer_digits)]
+        starts.extend((starts[-1]+17,starts[-1]+30))
+        for x in starts:
+            image[5:18,x:x+8]=255
+            image[7:16,x+2:x+6]=0
+        tail=starts[integer_digits-1]+8
+        image[15:18,tail:tail+2]=255
+        return image,tail
+
+    def test_decimal_tail_separates_after_last_integer_without_new_pixels(self):
+        for count in (1,2,3):
+            with self.subTest(integer_digits=count):
+                crop,_=self.crop(count)
+                separated=ExperienceOCR._separate_percent_point(crop)
+                self.assertIsNotNone(separated)
+                self.assertEqual(np.count_nonzero(separated),np.count_nonzero(crop[:,:,0]))
+
+    def test_missing_dot_and_partial_leading_glyph_are_not_repaired(self):
+        crop,tail=self.crop()
+        crop[15:18,tail:tail+2]=0
+        self.assertIsNone(ExperienceOCR._separate_percent_point(crop))
+        crop,_=self.crop()
+        crop[5:12,5:13]=0
+        self.assertIsNone(ExperienceOCR._separate_percent_point(crop))
+
+    def test_two_digit_percent_requires_literal_dot_consensus(self):
+        ocr=ExperienceOCR.__new__(ExperienceOCR)
+        crop,_=self.crop()
+        for raw,expected in (('12.34',12.34),('1234',None),('12 34',None),
+                             ('12,34',None),('12.3',None),('1.234',None),('101.34',None)):
+            with self.subTest(raw=raw):
+                ocr.last_diagnostics={}
+                answers=[('1234',.99)]*3+[(raw,.99)]*3+[('',0)]*6
+                with patch.object(ocr,'recognize',side_effect=answers):
+                    self.assertEqual(ocr.read_percent(crop,[]),expected)
+
+
 if __name__=='__main__':
     unittest.main()

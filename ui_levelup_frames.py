@@ -5,6 +5,14 @@ import threading
 from PIL import Image
 
 
+def animation_asset(path):
+    """Prefer source PNGs; compact distributions carry equivalent WebP art."""
+    if path.is_file():
+        return path
+    compact = path.with_suffix('.webp')
+    return compact if compact.is_file() else path
+
+
 class PreparedFrames:
     # At 570 x 1831 the RGB queue is at most 18 MiB, not a 105-frame movie.
     MAX_READY = 6
@@ -18,7 +26,7 @@ class PreparedFrames:
         self.ready=deque();self.lock=threading.Lock();self.stop=threading.Event()
         self.requested=start_index;self.error=None;self.done=False
         sizes=[]
-        for path in assets.glob(f'{mode}-000@*.png'):
+        for path in (*assets.glob(f'{mode}-000@*.png'), *assets.glob(f'{mode}-000@*.webp')):
             try:sizes.append(tuple(map(int,path.stem.rsplit('@',1)[1].split('x'))))
             except ValueError:continue
         self.native_size=min(sizes,key=lambda size:abs(size[0]-self.size[0])*3+abs(size[1]-self.size[1])) if sizes else None
@@ -27,21 +35,21 @@ class PreparedFrames:
 
     def _load(self,name,fallback=None):
         try:
-            with Image.open(self.assets/name) as source:return source.convert('RGBA')
+            with Image.open(animation_asset(self.assets/name)) as source:return source.convert('RGBA')
         except (OSError,ValueError) as error:
             self.error=f'{name}: {type(error).__name__}: {error}'
             if fallback:
                 try:
-                    with Image.open(self.assets/fallback) as source:return source.convert('RGBA')
+                    with Image.open(animation_asset(self.assets/fallback)) as source:return source.convert('RGBA')
                 except (OSError,ValueError):pass
             return None
 
     def compose(self,index,text,heading):
         suffix='reduced' if index=='reduced' else f'{index:03d}'
-        original=self.assets/f'{self.mode}-{suffix}.png'
-        path=self.assets/f'{self.mode}-{suffix}@{self.size[0]}x{self.size[1]}.png'
+        original=animation_asset(self.assets/f'{self.mode}-{suffix}.png')
+        path=animation_asset(self.assets/f'{self.mode}-{suffix}@{self.size[0]}x{self.size[1]}.png')
         if not path.is_file() and self.native_size:
-            path=self.assets/f'{self.mode}-{suffix}@{self.native_size[0]}x{self.native_size[1]}.png'
+            path=animation_asset(self.assets/f'{self.mode}-{suffix}@{self.native_size[0]}x{self.native_size[1]}.png')
         if not path.is_file():path=original
         fitted=self.mode=='panel' and self.panel_fit!='legacy'
         # Existing DPI assets encode the old panel's stretched proportions.

@@ -19,7 +19,7 @@ class CombatWindow:
         self.window=tk.Toplevel(root)
         self.window.title('经验观察器 · 战斗与消耗')
         configure_window(self.window)
-        self.window.attributes('-topmost',True)
+        self.window.attributes('-topmost',False)
         self.window.geometry('1100x1080')
         self.window.minsize(850,850)
         self.scale=max(1,root.winfo_fpixels('1i')/96)

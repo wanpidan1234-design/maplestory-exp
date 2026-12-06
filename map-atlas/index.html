@@ -4,9 +4,10 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="冒险岛国服怀旧服地图导航：按世界位置和区域传送连接浏览454张地图，查看全貌、传送点与连通路线。">
   <title>冒险岛地图导航</title>
-  <link rel="icon" href="assets/maple.png"><link rel="stylesheet" href="atlas.css?v=3">
+  <link rel="icon" href="assets/maple.png"><link rel="stylesheet" href="atlas.css?v=4">
   <script src="data/maps.js?v=3" defer></script><script src="data/navigation.js?v=3" defer></script>
-  <script src="data/city-routes.js?v=3" defer></script><script src="navigation-core.js?v=3" defer></script><script src="atlas.js?v=3" defer></script>
+  <script src="data/city-routes.js?v=3" defer></script><script src="navigation-core.js?v=3" defer></script>
+  <script src="data/roar-spots.js?v=4" defer></script><script src="roar-core.js?v=4" defer></script><script src="atlas.js?v=4" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#map-viewport">跳到地图</a>
@@ -33,9 +34,15 @@
         <label class="scene-picker"><span class="sr-only">切换地区</span><select id="scene-select"></select></label>
         <button id="show-route" class="route-toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 5h8a4 4 0 0 1 0 8H9a4 4 0 0 0 0 8h8"/></svg>查路线</button>
       </div>
+      <div class="roar-toolbar" aria-label="龙咆哮站位工具">
+        <label for="roar-select">龙咆哮</label><select id="roar-select" aria-label="选择龙咆哮站位地图"><option value="">9处站位参考</option></select>
+        <button id="roar-focus" disabled>定位站位</button>
+        <label class="roar-switch"><input id="roar-range" type="checkbox" checked disabled>Lv.30 范围</label>
+      </div>
       <div class="canvas-bar"><div><h1 id="canvas-title">正在载入地图…</h1><p id="canvas-subtitle"></p></div><div class="canvas-options"><label id="world-select-label" hidden><span class="sr-only">切换世界地图</span><select id="world-select"></select></label><label id="related-label"><input id="show-related" type="checkbox" checked>关联地图</label><label id="lines-label"><input id="show-lines" type="checkbox" checked>连线</label></div></div>
       <div id="map-viewport" class="map-viewport" tabindex="0" role="region" aria-label="交互地图。拖动平移，滚轮或双指缩放。点击地图查看，双击地图打开全貌。方向键平移，加减缩放，0显示全图。">
         <div id="map-world" class="map-world"></div>
+        <div id="roar-caption" class="roar-caption" hidden><span class="roar-key-point"></span>近似站位 <span class="roar-key-range"></span>满级范围参考<span id="roar-caption-status"></span></div>
         <div id="canvas-message" class="canvas-message" role="status" hidden></div>
         <div class="canvas-tools"><button id="zoom-in" aria-label="放大地图">＋</button><output id="zoom-label">100%</output><button id="zoom-out" aria-label="缩小地图">−</button><span></span><button id="fit-all" title="显示当前区域的全部地图">全图</button><button id="locate-selected" title="定位当前选中地图">定位</button></div>
         <div id="minimap-wrap" class="minimap-wrap"><canvas id="minimap" width="180" height="114" aria-label="区域概览，点击可移动视野"></canvas><span>区域概览</span></div>
@@ -51,6 +58,12 @@
       <div class="inspector-tabs"><button id="detail-tab" aria-pressed="true">地图详情</button><button id="route-tab" aria-pressed="false">连通路线</button></div>
       <div id="detail-panel">
         <div class="detail-heading"><p id="map-location"></p><h2 id="map-name"></h2><div class="detail-meta"><span id="map-id"></span><button id="bookmark" aria-label="收藏当前地图" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4Z"/></svg><span>收藏</span></button></div></div>
+        <section id="roar-section" class="roar-section" aria-labelledby="roar-title" hidden>
+          <h3 id="roar-title">龙咆哮站位</h3><p id="roar-status" class="roar-status"></p>
+          <p id="roar-landmark"></p><p class="roar-spec">Lv.30 · 800 × 600 地图单位 · 最多15只<br>左400 / 右400 / 上350 / 下250</p>
+          <p class="roar-caveat">按录像地标近似定位，范围按资料比例绘制；未逐层实测，不保证框内全部命中。</p>
+          <div class="roar-sources"><a id="roar-video" target="_blank" rel="noopener noreferrer">站位录像</a><a id="roar-skill" target="_blank" rel="noopener noreferrer">技能资料</a></div>
+        </section>
         <section id="city-route-section" class="city-route-section" aria-labelledby="city-route-title">
           <h3 id="city-route-title">从主城前往</h3>
           <label class="sr-only" for="city-origin">选择出发主城</label><select id="city-origin"></select>

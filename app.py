@@ -35,6 +35,7 @@ from ui_theme import configure_history, configure_window, SURFACE, MIDNIGHT, INK
 ROOT = Path(__file__).resolve().parent
 CONFIG = Path(os.environ.get('LOCALAPPDATA', str(ROOT))) / 'MapleExpTracker' / 'settings.json'
 DISPLAY_RETRY_SECONDS = 2.0
+RESTORED_RECORD_LIMIT = 2000
 
 
 class App:
@@ -80,6 +81,8 @@ class App:
         self.latest = None
         self.records = []
         self.record_seqs = []
+        self.record_offset = 0
+        self.restored_before_seq = None
         self.manual = tk.StringVar()
         self.topmost = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value='先框选经验数字，再开始记录。游戏须保持可见。')
@@ -121,20 +124,14 @@ class App:
                   foreground=[('!disabled', INK)])
         self.flower_enabled = tk.BooleanVar(value=self.flower.enabled)
         self.flower_music = tk.BooleanVar(value=self.flower.music)
+        self.flower_sound_label = tk.StringVar(value='花 Buff 声音：'+('已开启' if self.flower.music else '已关闭'))
         self.flower_ahead = tk.StringVar(value=str(self.flower.ahead))
         self.flower_status = tk.StringVar(value='等待花 Buff')
         ttk.Checkbutton(flower_controls, text='花 Buff 提醒', variable=self.flower_enabled,
                         command=self.save_flower_settings).pack(side='left')
-        ttk.Checkbutton(flower_controls, text='音乐', variable=self.flower_music,
+        ttk.Checkbutton(flower_controls, textvariable=self.flower_sound_label, variable=self.flower_music,
                         command=self.save_flower_settings).pack(side='left', padx=8)
-        ttk.Label(flower_controls, text='提前').pack(side='left')
-        ahead = ttk.Spinbox(flower_controls, from_=5, to=30, width=4,
-                            style='Flower.TSpinbox', textvariable=self.flower_ahead,
-                            command=self.save_flower_settings)
-        ahead.pack(side='left', padx=5)
-        ahead.bind('<FocusOut>', lambda event: self.save_flower_settings())
-        ahead.bind('<Return>', lambda event: self.save_flower_settings())
-        ttk.Label(flower_controls, text='秒').pack(side='left')
+        ttk.Label(flower_controls, text='剩余 20 秒、10 秒、5 秒各提醒一次').pack(side='left')
         ttk.Button(flower_controls, text='试听', command=lambda: self.flower.sound.play(test=True)).pack(side='left', padx=10)
         ttk.Label(outer, textvariable=self.flower_status, style='Sub.TLabel', wraplength=700).pack(anchor='w', pady=(0, 10))
         self.preview = tk.Label(outer, text='框选后的画面预览', bg=MIDNIGHT['raised'], fg=MUTED, height=5)
@@ -155,6 +152,7 @@ class App:
         self.restore_statistics()
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.root.after(150, self.tick)
+        self.root.after(50, self.flower_tick)
         if '--auto-start' in sys.argv:
             self.root.after(600, self.auto_game)
 
@@ -333,13 +331,23 @@ class App:
         CONFIG.write_text(json.dumps({'region': self.region, 'cap': self.manual.get()}), encoding='utf-8')
 
     def save_flower_settings(self):
+        was_audible = self.flower.enabled and self.flower.music
         try:
             self.flower.configure(self.flower_enabled.get(), self.flower_music.get(), self.flower_ahead.get())
+            # Confirm an explicit switch-on with the same cue used by reminders.
+            if self.flower.enabled and self.flower.music and not was_audible:
+                self.flower.sound.play(test=True)
         except (ValueError, OSError) as error:
+            self.flower_enabled.set(self.flower.enabled)
+            self.flower_music.set(self.flower.music)
             self.flower_ahead.set(str(self.flower.ahead))
             messagebox.showerror('花 Buff 提醒', str(error), parent=self.root)
+        self.flower_sound_label.set('花 Buff 声音：'+('已开启' if self.flower.music else '已关闭'))
 
     def close(self):
+        web_bridge = getattr(self, 'web_bridge', None)
+        if web_bridge is not None:
+            web_bridge.close()
         self.log_event('app_closing', before=self.diagnostic_state())
         try:
             flower = getattr(self, 'flower', None)
@@ -370,6 +378,8 @@ class App:
     def restore_statistics(self):
         """Resume only committed statistics; capture evidence starts afresh."""
         started = time.monotonic()
+        self.record_offset = 0
+        self.restored_before_seq = None
         try:
             state = self.history.load_resume_state()
             if state is None:
@@ -385,7 +395,10 @@ class App:
                 self.history.clear_resume_state()
                 self.status.set('恢复数据无法验证，已保留历史明细；本次重新开始采样。')
                 return False
-            self.records, self.record_seqs = self.history.session_records()
+            self.records, self.record_seqs = self.history.session_records(limit=RESTORED_RECORD_LIMIT)
+            self.record_offset = self.history.session_record_count()-len(self.records)
+            if self.record_offset:
+                self.restored_before_seq = self.record_seqs[0]
             self.auto_level.reset()
             self.latest = None
             self.reading_valid = False
@@ -452,8 +465,8 @@ class App:
         self.log_event('recording_started',reason='resume_pending' if restoring else 'new_baseline',
             before=before,after=self.diagnostic_state())
 
-    def reset(self):
-        if self.records and not messagebox.askyesno('新建记录', '结束本次统计并开始新记录？已有记录会保留在历史中。'):
+    def reset(self, *, confirmed=False):
+        if self.records and not confirmed and not messagebox.askyesno('新建记录', '结束本次统计并开始新记录？已有记录会保留在历史中。'):
             return
         self.pause(reason='new_record')
         self.combat.reset()
@@ -463,6 +476,8 @@ class App:
         self.auto_level = AutoLevel(self.tracker)
         self.records = []
         self.record_seqs = []
+        self.record_offset = 0
+        self.restored_before_seq = None
         self.latest = None
         self.storage_error = None
         self.status.set('已保存上一段历史。可继续开始新记录。')
@@ -858,12 +873,19 @@ class App:
                 self.log_event('tick_slow',duration_ms=elapsed*1000,context=True)
             self._diagnostic_tick_due = time.monotonic()+.25
 
-    def _tick(self):
+    def flower_tick(self):
         flower = getattr(self, 'flower', None)
-        if flower is not None:
+        if flower is None or flower.closed:
+            return
+        try:
             flower.poll(self.running)
             snap = flower.snapshot()
             self.flower_status.set(snap['text'] + (' · '+snap['audio_error'] if snap['audio_error'] else ''))
+        finally:
+            if not flower.closed:
+                self.root.after(flower.poll_interval_ms, self.flower_tick)
+
+    def _tick(self):
         try:
             while True:
                 generation, frame, raw, reading, error,info = self.events.get_nowait()
@@ -1046,59 +1068,65 @@ class App:
             self._diagnostic_wait_key = key
         self.root.after(250, self.tick)
 
+    def status_payload(self):
+        """Snapshot on the owner thread; web consumers never touch Tk/SQLite."""
+        data = dict(updated=time.time(),valid=self.fresh_reading(),running=self.running,last_valid=self.last_valid_time,current=self.tracker.previous,percent=self.latest.percent if self.latest else None,total=self.tracker.total,elapsed=self.tracker.elapsed,per_minute=self.tracker.rates()[0],per_hour=self.tracker.rates()[1],samples=getattr(self,'record_offset',0)+len(self.records),capture=self.capture_info,status=self.status.get())
+        rate = self.rate_snapshot()
+        primary = rate['primary']
+        display = self.display_rate_snapshot()
+        # Legacy realtime_* fields retain their saved EWMA meaning. New
+        # consumers can use explicit primary_* and trend_* contracts.
+        data.update(realtime_per_minute=rate['value'],rate_window_seconds=None,
+                    rate_algorithm=rate['algorithm'],rate_state=rate['state'],
+                    rate_half_life_seconds=rate['half_life_seconds'],
+                    rate_observed_seconds=rate['observed_seconds'],rate_segment=rate['segment'],
+                    rolling60_per_minute=rate['rolling60'],
+                    window_algorithm=rate['window_algorithm'],window_rates=rate['windows'],
+                    history_path=str(self.history.path),history_error=self.storage_error)
+        data.update(primary_per_minute=primary['value'],
+                    primary_per_hour=primary['value']*60 if primary['value'] is not None else None,
+                    primary_algorithm=primary['algorithm'],primary_window_seconds=primary['window_seconds'],
+                    primary_state=primary['state'],primary_observed_seconds=primary['observed_seconds'],
+                    primary_segment=primary['segment'],
+                    primary_has_gaps=primary.get('has_gaps',False),
+                    trend_per_minute=rate['value'],trend_algorithm=rate['algorithm'],
+                    trend_half_life_seconds=rate['half_life_seconds'],trend_state=rate['state'],
+                    trend_has_gaps=rate.get('has_gaps',False))
+        data.update(display_state=display['display_state'],
+                    display_age_seconds=display['display_age_seconds'],
+                    display_current_exp=display.get('current_exp'),
+                    display_current_percent=display.get('current_percent'),
+                    display_primary_per_minute=display['primary']['value'],
+                    display_window_rates=display['windows'],display_trend_per_minute=display['value'])
+        data.update(level=self.tracker.level,confirmed_levels=self.tracker.confirmed_levels,level_gaps=self.tracker.level_gaps,last_level_event=self.auto_level.last_event)
+        data['realtime_per_hour'] = rate['value'] * 60 if rate['value'] is not None else None
+        data['combat'] = self.combat.summary()
+        data['kills'] = self.combat.kill_summary()
+        data['ui_animation'] = getattr(self,'ui_animation_state',{})
+        data['diagnostics'] = self.diagnostic_health()
+        flower = getattr(self, 'flower', None)
+        if flower is not None:
+            data['flower_buff'] = flower.snapshot()
+        launch = getattr(self, 'review_launch', {})
+        review_thread = getattr(self, 'startup_review_thread', None)
+        data.update(app_instance_id=launch.get('instance_id'),
+                    app_started_at=launch.get('created_at'), app_pid=launch.get('pid'),
+                    startup_review_queued=bool(getattr(review_thread, 'review_persisted', False)),
+                    startup_review_error=(getattr(self, 'startup_review_error', None)
+                                          or getattr(review_thread, 'review_error', None)))
+        ui_snapshot = getattr(self, 'review_ui_snapshot', None)
+        if callable(ui_snapshot):
+            try:
+                data['ui_windows'] = ui_snapshot()
+            except Exception as error:
+                data['ui_snapshot_error'] = type(error).__name__
+        data['session_id'] = self.history.active
+        return data
+
     def write_status(self):
         try:
             CONFIG.parent.mkdir(parents=True,exist_ok=True)
-            data = dict(updated=time.time(),valid=self.fresh_reading(),running=self.running,last_valid=self.last_valid_time,current=self.tracker.previous,percent=self.latest.percent if self.latest else None,total=self.tracker.total,elapsed=self.tracker.elapsed,per_minute=self.tracker.rates()[0],per_hour=self.tracker.rates()[1],samples=len(self.records),capture=self.capture_info,status=self.status.get())
-            rate = self.rate_snapshot()
-            primary = rate['primary']
-            display = self.display_rate_snapshot()
-            # Legacy realtime_* fields retain their saved EWMA meaning. New
-            # consumers can use explicit primary_* and trend_* contracts.
-            data.update(realtime_per_minute=rate['value'],rate_window_seconds=None,
-                        rate_algorithm=rate['algorithm'],rate_state=rate['state'],
-                        rate_half_life_seconds=rate['half_life_seconds'],
-                        rate_observed_seconds=rate['observed_seconds'],rate_segment=rate['segment'],
-                        rolling60_per_minute=rate['rolling60'],
-                        window_algorithm=rate['window_algorithm'],window_rates=rate['windows'],
-                        history_path=str(self.history.path),history_error=self.storage_error)
-            data.update(primary_per_minute=primary['value'],
-                        primary_per_hour=primary['value']*60 if primary['value'] is not None else None,
-                        primary_algorithm=primary['algorithm'],primary_window_seconds=primary['window_seconds'],
-                        primary_state=primary['state'],primary_observed_seconds=primary['observed_seconds'],
-                        primary_segment=primary['segment'],
-                        primary_has_gaps=primary.get('has_gaps',False),
-                        trend_per_minute=rate['value'],trend_algorithm=rate['algorithm'],
-                        trend_half_life_seconds=rate['half_life_seconds'],trend_state=rate['state'],
-                        trend_has_gaps=rate.get('has_gaps',False))
-            data.update(display_state=display['display_state'],
-                        display_age_seconds=display['display_age_seconds'],
-                        display_current_exp=display.get('current_exp'),
-                        display_current_percent=display.get('current_percent'),
-                        display_primary_per_minute=display['primary']['value'],
-                        display_window_rates=display['windows'],display_trend_per_minute=display['value'])
-            data.update(level=self.tracker.level,confirmed_levels=self.tracker.confirmed_levels,level_gaps=self.tracker.level_gaps,last_level_event=self.auto_level.last_event)
-            data['realtime_per_hour'] = rate['value'] * 60 if rate['value'] is not None else None
-            data['combat'] = self.combat.summary()
-            data['kills'] = self.combat.kill_summary()
-            data['ui_animation'] = getattr(self,'ui_animation_state',{})
-            data['diagnostics'] = self.diagnostic_health()
-            flower = getattr(self, 'flower', None)
-            if flower is not None:
-                data['flower_buff'] = flower.snapshot()
-            launch = getattr(self, 'review_launch', {})
-            review_thread = getattr(self, 'startup_review_thread', None)
-            data.update(app_instance_id=launch.get('instance_id'),
-                        app_started_at=launch.get('created_at'), app_pid=launch.get('pid'),
-                        startup_review_queued=bool(getattr(review_thread, 'review_persisted', False)),
-                        startup_review_error=(getattr(self, 'startup_review_error', None)
-                                              or getattr(review_thread, 'review_error', None)))
-            ui_snapshot = getattr(self, 'review_ui_snapshot', None)
-            if callable(ui_snapshot):
-                try:
-                    data['ui_windows'] = ui_snapshot()
-                except Exception as error:
-                    data['ui_snapshot_error'] = type(error).__name__
+            data = self.status_payload()
             temporary = CONFIG.with_name('live-status.tmp')
             temporary.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
             temporary.replace(CONFIG.with_name('live-status.json'))
@@ -1106,6 +1134,14 @@ class App:
         except OSError as error:
             self.log_event('live_status_write_failed',interval=5,error_type=type(error).__name__,context=True)
             return False
+
+    def export_records(self):
+        # Only the restored prefix lives exclusively in SQLite. Keep current
+        # in-memory rows too, including a final sample whose write failed.
+        boundary = getattr(self,'restored_before_seq',None)
+        if boundary is not None:
+            yield from self.history.iter_session_records(before_seq=boundary)
+        yield from zip(self.records,self.record_seqs)
 
     def export(self):
         path = filedialog.asksaveasfilename(defaultextension='.csv', initialfile='冒险岛经验记录.csv', filetypes=[('CSV 文件', '*.csv')])
@@ -1121,8 +1157,7 @@ class App:
                     # five additional snapshot dictionaries for every frame.
                     metadata = iter(self.history.session_rate_metadata(self.history.active))
                     saved = next(metadata, None)
-                    for index, row in enumerate(self.records):
-                        seq = self.record_seqs[index]
+                    for row, seq in self.export_records():
                         while seq is not None and saved is not None and saved['seq'] < seq:
                             saved = next(metadata, None)
                         rate = saved if seq is not None and saved is not None and saved['seq'] == seq else {}

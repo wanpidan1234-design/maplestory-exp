@@ -26,9 +26,12 @@
 !/data/navigation.js
 !/data/city-routes.json
 !/data/city-routes.js
+!/data/roar-spots.json
+!/data/roar-spots.js
 /verification/*
 !/verification/navigation-core-check.cjs
 !/verification/city-route-check.cjs
+!/verification/roar-check.cjs
 __pycache__/
 *.py[cod]
 *.log

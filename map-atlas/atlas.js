@@ -5,12 +5,15 @@
   if (!payload?.maps?.length || !nav?.scenes?.length || !Core) { $('load-error').hidden = false; $('canvas-title').textContent = '导航数据未能加载'; return; }
   const maps = payload.maps, index = Core.createIndex(maps, nav), byId = index.byId, scenes = index.scenes;
   const cityData = window.MAP_CITY_ROUTES;
+  const roarData = window.MAP_ROAR_SPOTS, Roar = window.AtlasRoar;
+  const roarSpots = new Map((roarData?.spots || []).map(s => [String(s.map_id), s]));
+  let showRoarRange = true;
   let cityOverride = null, currentCityRoute = null;
   const worlds = new Map(nav.worlds.map(w => [w.key, w]));
   const nodeById = new Map(nav.scenes.flatMap(s => s.nodes.map(n => [String(n.id), n])));
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
   const norm = value => String(value).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
-  const searchable = new Map(maps.map(m => [String(m.id), norm([m.id,m.name,m.region,m.street,...m.monsters.map(v => v.name),...m.npcs.map(v => v.name)].join(' '))]));
+  const searchable = new Map(maps.map(m => [String(m.id), norm([m.id,m.name,m.region,m.street,...m.monsters.map(v => v.name),...m.npcs.map(v => v.name),roarSpots.has(String(m.id))?'龙咆哮 吼点 站位 '+roarSpots.get(String(m.id)).name:''].join(' '))]));
   const storageKey = 'maplestory-map-atlas-favorites-v1';
   let favorites = new Set();
   try { const saved = JSON.parse(localStorage.getItem(storageKey) || '[]'); if (Array.isArray(saved)) favorites = new Set(saved.map(String).filter(id => byId.has(id))); } catch (_) { /* Browsing does not depend on persistent storage. */ }
@@ -88,6 +91,40 @@
     $('monsters').innerHTML = m.monsters.length ? m.monsters.map(monster => `<div class="monster-row"><div>${escape(monster.name)}${monster.count != null ? `<small>数量 ${escape(monster.count)}${monster.exp != null ? ' · 经验 ' + escape(monster.exp) : ''}</small>` : ''}</div>${monster.level != null ? `<strong>Lv. ${escape(monster.level)}</strong>` : ''}</div>`).join('') : '<p class="empty-data">资料未列出怪物</p>';
     $('npc-count').textContent = m.npcs.length || ''; $('npcs').textContent = m.npcs.length ? m.npcs.map(npc => npc.name).join('、') : '资料未列出 NPC';
     renderCityRoute();
+    renderRoarDetails();
+  }
+  function roarGeometry() {
+    return Roar?.geometry(roarSpots.get(state.selected), byId.get(state.selected)?.images.full, roarData?.skill.range);
+  }
+  function renderRoarDetails() {
+    const spot = roarSpots.get(state.selected), available = !!roarGeometry();
+    $('roar-select').value = spot ? state.selected : '';
+    $('roar-focus').disabled = !available;
+    $('roar-range').disabled = !available;
+    $('roar-range').checked = showRoarRange;
+    $('roar-section').hidden = !spot;
+    if (!spot) return;
+    $('roar-status').textContent = `${spot.status} · ${spot.video_date}`;
+    $('roar-landmark').textContent = spot.landmark;
+    $('roar-video').href = spot.video_url;
+    $('roar-skill').href = roarData.skill.source_url;
+  }
+  function appendRoarOverlay() {
+    const g = roarGeometry(); if (!g) return;
+    const layer = svgEl('svg', {class:'roar-overlay','aria-hidden':'true'});
+    const rect = svgEl('rect', {...g.rect,class:'roar-area','vector-effect':'non-scaling-stroke'});
+    rect.style.display = showRoarRange ? '' : 'none'; layer.append(rect); worldLayer.append(layer);
+    const marker = document.createElement('span'); marker.className = 'roar-marker';
+    marker.style.left = g.anchor.x + 'px'; marker.style.top = g.anchor.y + 'px';
+    marker.setAttribute('role','img'); marker.setAttribute('aria-label','龙咆哮近似站位');
+    marker.innerHTML = '<span class="roar-marker-dot"></span><span class="roar-marker-label">近似站位</span>';
+    worldLayer.append(marker);
+  }
+  function focusRoar() {
+    const g = roarGeometry(); if (!g) return;
+    state.view = 'full'; renderCanvas(); fitBounds(g.focus,2);
+    setInspector('detail');
+    if (innerWidth <= 700) viewport.scrollIntoView({block:'center',behavior:'instant'});
   }
   function renderCityRoute() {
     const section = $('city-route-section'), select = $('city-origin');
@@ -229,6 +266,7 @@
   function renderFull() {
     const m = byId.get(state.selected), info = m.images.full; displayedNodes = [];
     appendImage(info.path,info.width,info.height,'full-map-image',m.name+'地图全貌');
+    appendRoarOverlay();
     const markers = nav.portals[state.selected] || [];
     pointGroups = Core.groupPoints(markers.map(p => ({id:p.to,x:p.left*info.width,y:p.top*info.height,type:1})));
     pointGroups.forEach((group,i) => {
@@ -247,6 +285,10 @@
     $('world-select-label').hidden=state.view!=='world'; $('related-label').hidden=state.view!=='region'; $('lines-label').hidden=state.view!=='region';
     $('show-related').checked=state.related; $('show-lines').checked=state.lines; $('show-related').disabled=scenes.get(state.scene).kind==='schematic';
     $('minimap-wrap').hidden=state.view!=='region';
+    const roarActive = state.view === 'full' && !!roarGeometry();
+    $('roar-caption').hidden = !roarActive;
+    $('roar-caption').classList.toggle('range-hidden',!showRoarRange);
+    if (roarActive) $('roar-caption-status').textContent = roarSpots.get(state.selected).status + (showRoarRange ? ' · 未实测命中' : ' · 范围已隐藏');
     if(state.view==='region')renderRegion();else if(state.view==='world')renderWorld();else renderFull();
     worldLayer.querySelectorAll('img').forEach(image=>image.addEventListener('error',()=>{image.style.opacity='.2';}, {once:true}));
     if(!preserve){if(focus&&state.view==='region')locate();else fit();}else paint();
@@ -392,6 +434,14 @@
   $('regions-tab').addEventListener('click',()=>{state.sidebar='regions';state.favorites=false;renderSidebar();});$('maps-tab').addEventListener('click',()=>{state.sidebar='maps';state.favorites=false;renderSidebar();});
   $('region-list').addEventListener('click',e=>{const b=e.target.closest('[data-scene]');if(b)selectScene(b.dataset.scene);});
   $('scene-select').addEventListener('change',()=>selectScene($('scene-select').value));
+  if (roarSpots.size && Roar) {
+    $('roar-select').innerHTML = '<option value="">9处站位参考</option>' + [...roarSpots.values()].map(s => `<option value="${s.map_id}">${escape(s.name)}</option>`).join('');
+  } else {
+    $('roar-select').innerHTML = '<option value="">站位资料未加载</option>'; $('roar-select').disabled = true;
+  }
+  $('roar-select').addEventListener('change',()=>{const id=$('roar-select').value;if(!roarSpots.has(id)){$('roar-select').value=roarSpots.has(state.selected)?state.selected:'';return;}selectMap(id,{view:'full'});focusRoar();});
+  $('roar-focus').addEventListener('click',focusRoar);
+  $('roar-range').addEventListener('change',()=>{showRoarRange=$('roar-range').checked;if(state.view!=='full'){focusRoar();}else renderCanvas({preserve:true});});
   for(const id of ['map-list','connections','region-exits','point-picker-list'])$(id).addEventListener('click',e=>{const b=e.target.closest('[data-map]');if(b){selectMap(b.dataset.map,{view:state.view==='full'?'full':'region'});$('point-picker').hidden=true;}});
   document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));
   $('detail-preview').addEventListener('click',()=>setView('full'));$('on-region').addEventListener('click',()=>setView('region'));$('on-world').addEventListener('click',()=>setView('world'));

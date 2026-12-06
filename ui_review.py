@@ -260,7 +260,7 @@ class ReviewStatusView:
         window = self.notice = tk.Toplevel(self.orb.root)
         window.withdraw()
         window.overrideredirect(True)
-        window.attributes('-topmost', True)
+        window.attributes('-topmost', False)
         window.attributes('-alpha', 1.0)
         window.configure(bg=MIDNIGHT['surface'])
         self.notice_canvas = tk.Canvas(window, bg=MIDNIGHT['surface'], highlightthickness=1,

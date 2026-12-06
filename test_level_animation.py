@@ -110,5 +110,21 @@ class LevelAnimationTests(unittest.TestCase):
         self.assertFalse(prepared.thread.is_alive())
         self.assertEqual(len(prepared.ready),0)
 
+    def test_webp_only_pack_has_dpi_frames_and_level_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            assets = Path(folder)
+            for name, size in [('orb-000', (276, 276)), ('orb-000@138x138', (138, 138)),
+                               ('orb-text-65', (276, 60))]:
+                Image.new('RGBA', size, '#eb9d28').save(assets / f'{name}.webp', lossless=True)
+            prepared = PreparedFrames(assets, Image.new('RGBA', (138, 138)),
+                                      'orb', '65', False, 25, .04)
+            try:
+                prepared.thread.join(timeout=2)
+                self.assertIsNone(prepared.error)
+                self.assertEqual(prepared.native_size, (138, 138))
+                self.assertIsNotNone(prepared.take(0))
+            finally:
+                prepared.cancel()
+
 
 if __name__=='__main__':unittest.main()
